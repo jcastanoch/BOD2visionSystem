@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+.DS_Store
+# Datos de la máquina: videos e imágenes grandes no van al repositorio
+datos/
+*.mp4
+*.avi
+*.mov
+*.h264

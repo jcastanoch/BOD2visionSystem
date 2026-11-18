@@ -1,0 +1,9 @@
+# Necesarias
+numpy>=1.24
+opencv-python-headless>=4.5     # en una Raspberry Pi con escritorio puede usarse python3-opencv del sistema
+
+# Opcionales
+scipy>=1.10        # solo para argos_vision/p1_literal.py (comprobación del problema P1 con SLSQP)
+matplotlib>=3.7    # solo para la figura de scripts/demo_sintetico.py
+pytest>=7          # solo para las pruebas
+pypdf>=4           # solo para la prueba con la figura 5 del artículo
