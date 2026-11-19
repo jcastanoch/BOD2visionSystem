@@ -40,8 +40,8 @@ Se necesita Python 3.9 o posterior, NumPy y OpenCV. SciPy solo se usa para la co
 En un PC:
 
 ```bash
-git clone https://github.com/MrJuankx/argos-vision.git
-cd argos-vision
+git clone https://github.com/jcastanoch/BOD2visionSystem.git
+cd BOD2visionSystem
 python3 -m pip install -r requirements.txt
 ```
 
