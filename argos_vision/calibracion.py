@@ -51,6 +51,8 @@ from .optimizacion import levenberg_marquardt, ResultadoLM
 __all__ = [
     "puntos_tablero",
     "detectar_esquinas",
+    "TableroCharuco",
+    "detectar_charuco",
     "estimar_homografia",
     "intrinsecos_forma_cerrada",
     "intrinsecos_respaldo",
@@ -136,6 +138,83 @@ def detectar_esquinas(imagen: np.ndarray, patron: tuple[int, int]) -> np.ndarray
     criterio = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 1e-3)
     esquinas = cv2.cornerSubPix(gris, esquinas.astype(np.float32), (7, 7), (-1, -1), criterio)
     return esquinas.reshape(-1, 2).astype(float)
+
+
+# ---------------------------------------------------------------------------
+# Tablero ChArUco: sirve aunque el tablero se vea solo en parte
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TableroCharuco:
+    """Tablero ChArUco: un tablero de ajedrez con un marcador ArUco en cada casilla blanca.
+
+    Cada esquina interior queda identificada por los marcadores vecinos, así que
+    una imagen sirve aunque parte del tablero esté tapada (por la boquilla, una
+    mano o el texto de la cámara) o fuera del encuadre. ``casillas_x`` y
+    ``casillas_y`` cuentan casillas, no esquinas; las esquinas interiores son
+    ``(casillas_x - 1) x (casillas_y - 1)``.
+    """
+    casillas_x: int = 7
+    casillas_y: int = 5
+    lado_mm: float = 32.0
+    marcador_mm: float = 24.0
+    diccionario: str = "DICT_4X4_50"
+
+    def tablero_cv(self):
+        import cv2
+        dic = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, self.diccionario))
+        return cv2.aruco.CharucoBoard((int(self.casillas_x), int(self.casillas_y)), float(self.lado_mm),
+                                      float(self.marcador_mm), dic)
+
+    def puntos(self) -> np.ndarray:
+        """Coordenadas (mm) de todas las esquinas interiores en el plano del tablero, (N, 2)."""
+        return np.asarray(self.tablero_cv().getChessboardCorners(), float).reshape(-1, 3)[:, :2]
+
+    def como_dict(self) -> dict:
+        return dict(tipo="charuco", casillas_x=self.casillas_x, casillas_y=self.casillas_y,
+                    lado_mm=self.lado_mm, marcador_mm=self.marcador_mm, diccionario=self.diccionario)
+
+
+def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: int = 8):
+    """Detecta las esquinas visibles de un tablero ChArUco.
+
+    Devuelve ``(M, m)``: las coordenadas en el tablero (mm) y en la imagen (px)
+    de las esquinas encontradas, o ``None`` si hay menos de ``min_esquinas`` o si
+    están casi alineadas (con puntos alineados la homografía no queda determinada).
+    Prueba la imagen tal cual, con el contraste igualado por zonas y ampliada al
+    doble, y se queda con la versión que da más esquinas.
+    """
+    import cv2
+
+    from ._comun import a_gris
+
+    gris = a_gris(imagen)
+    if gris.dtype != np.uint8:
+        gris = cv2.normalize(gris, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    tab = tablero.tablero_cv()
+    det = cv2.aruco.CharucoDetector(tab)
+    variantes = [(gris, 1.0), (cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gris), 1.0)]
+    if max(gris.shape) <= 2000:
+        variantes.append((cv2.resize(gris, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC), 2.0))
+    mejor = None
+    for img, escala in variantes:
+        try:
+            esq, ids, _, _ = det.detectBoard(img)
+        except cv2.error:
+            continue
+        if ids is None or esq is None or len(ids) < min_esquinas:
+            continue
+        if mejor is None or len(ids) > len(mejor[0]):
+            m = (esq.reshape(-1, 2).astype(float) - (escala - 1.0) / 2.0) / escala
+            mejor = (ids.ravel().astype(int), m)
+    if mejor is None:
+        return None
+    ids, m = mejor
+    M = tablero.puntos()[ids]
+    sv = np.linalg.svd(M - M.mean(axis=0), compute_uv=False)
+    if sv[1] < 0.15 * sv[0]:
+        return None
+    return M, m
 
 
 # ---------------------------------------------------------------------------
@@ -816,13 +895,20 @@ def calibrar(M_lista, m_lista, ancho: int, alto: int, *, cotas: Cotas | None = N
     return out
 
 
-def calibrar_imagenes(imagenes, patron: tuple[int, int], lado_mm: float, **kw):
+def calibrar_imagenes(imagenes, patron: tuple[int, int] | None, lado_mm: float | None,
+                      charuco: TableroCharuco | None = None, **kw):
     """Paso 3 + :func:`calibrar`. ``imagenes`` es una lista de arreglos (BGR o gris).
+
+    Con un tablero de ajedrez se pasa ``patron = (columnas, filas)`` de esquinas
+    interiores y ``lado_mm``; con un tablero ChArUco, ``charuco`` (y entonces
+    ``patron`` y ``lado_mm`` se ignoran). Con ChArUco cada imagen aporta solo las
+    esquinas que se ven.
 
     Devuelve ``(resultado, indices_detectados)``; ``resultado.imagenes_usadas``
     indexa sobre las imágenes en las que se detectó el tablero.
     """
-    M = puntos_tablero(patron[0], patron[1], lado_mm)
+    if charuco is None:
+        M = puntos_tablero(patron[0], patron[1], lado_mm)
     M_lista, m_lista, indices = [], [], []
     alto = ancho = None
     for i, img in enumerate(imagenes):
@@ -830,15 +916,22 @@ def calibrar_imagenes(imagenes, patron: tuple[int, int], lado_mm: float, **kw):
             alto, ancho = img.shape[:2]
         elif img.shape[:2] != (alto, ancho):
             raise ValueError("todas las imágenes de calibración deben tener el mismo tamaño")
-        esq = detectar_esquinas(img, patron)
-        if esq is not None:
-            M_lista.append(M)
-            m_lista.append(esq)
-            indices.append(i)
+        if charuco is None:
+            esq = detectar_esquinas(img, patron)
+            if esq is not None:
+                M_lista.append(M)
+                m_lista.append(esq)
+                indices.append(i)
+        else:
+            d = detectar_charuco(img, charuco)
+            if d is not None:
+                M_lista.append(d[0])
+                m_lista.append(d[1])
+                indices.append(i)
     if not indices:
-        raise ValueError("no se detectó el tablero en ninguna imagen; revise el número de esquinas interiores")
-    res = calibrar(M_lista, m_lista, ancho, alto,
-                   patron=dict(columnas=patron[0], filas=patron[1], lado_mm=lado_mm), **kw)
+        raise ValueError("no se detectó el tablero en ninguna imagen; revise el tipo y las medidas del tablero")
+    desc = charuco.como_dict() if charuco is not None else dict(columnas=patron[0], filas=patron[1], lado_mm=lado_mm)
+    res = calibrar(M_lista, m_lista, ancho, alto, patron=desc, **kw)
     return res, indices
 
 

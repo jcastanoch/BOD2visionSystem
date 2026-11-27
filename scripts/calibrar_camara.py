@@ -26,16 +26,21 @@ import _ruta  # noqa: F401
 import numpy as np
 import cv2
 
-from argos_vision.calibracion import calibrar_imagenes, detectar_esquinas, estimar_pose, puntos_tablero, Cotas
+from argos_vision.calibracion import (calibrar_imagenes, detectar_esquinas, detectar_charuco, estimar_pose,
+                                      puntos_tablero, Cotas, TableroCharuco)
 from argos_vision.rectificacion import PlanoCordon
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("imagenes", help="patrón de archivos entre comillas, p. ej. \"fotos/*.jpg\"")
-    ap.add_argument("--columnas", type=int, required=True, help="esquinas interiores a lo ancho")
-    ap.add_argument("--filas", type=int, required=True, help="esquinas interiores a lo alto")
+    ap.add_argument("--columnas", type=int, help="tablero de ajedrez: esquinas interiores a lo ancho")
+    ap.add_argument("--filas", type=int, help="tablero de ajedrez: esquinas interiores a lo alto")
     ap.add_argument("--lado-mm", type=float, required=True, help="lado real de una casilla (mm)")
+    ap.add_argument("--charuco", metavar="CxF",
+                    help="tablero ChArUco de C x F CASILLAS (p. ej. 7x5); sirve aunque el tablero se vea en parte")
+    ap.add_argument("--marcador-mm", type=float, help="ChArUco: lado real del marcador (mm)")
+    ap.add_argument("--diccionario", default="DICT_4X4_50", help="ChArUco: diccionario de marcadores")
     ap.add_argument("--salida", default="calibracion.json")
     ap.add_argument("--sin-gamma", action="store_true", help="fija gamma = 0 (píxeles rectangulares)")
     ap.add_argument("--coef-dist", type=int, default=2, choices=(0, 1, 2), help="coeficientes de distorsión radial")
@@ -60,13 +65,34 @@ def main():
             print(f"  no se pudo leer {r}; se omite")
             continue
         imagenes.append((r, img))
-    patron = (a.columnas, a.filas)
+    if a.charuco:
+        try:
+            cx, cy = (int(v) for v in a.charuco.lower().split("x"))
+        except ValueError:
+            sys.exit("--charuco debe tener la forma CxF, por ejemplo 7x5")
+        if a.marcador_mm is None:
+            sys.exit("con --charuco hay que dar --marcador-mm")
+        charuco = TableroCharuco(cx, cy, a.lado_mm, a.marcador_mm, a.diccionario)
+        patron = None
+    else:
+        if a.columnas is None or a.filas is None:
+            sys.exit("indique --columnas y --filas (tablero de ajedrez) o --charuco (tablero ChArUco)")
+        charuco = None
+        patron = (a.columnas, a.filas)
+
+    def detectar(img):
+        """(M, m) del tablero en la imagen, o None."""
+        if charuco is not None:
+            return detectar_charuco(img, charuco)
+        esq = detectar_esquinas(img, patron)
+        return None if esq is None else (puntos_tablero(a.columnas, a.filas, a.lado_mm), esq)
+
     kw = dict(estimar_gamma=not a.sin_gamma, n_coef_dist=a.coef_dist,
               cotas=Cotas(gamma_max=a.gamma_max, k_max=a.k_max))
     if a.huber:
         kw.update(perdida="huber", escala_huber=a.huber)
     try:
-        res, idx = calibrar_imagenes([im for _, im in imagenes], patron, a.lado_mm, **kw)
+        res, idx = calibrar_imagenes([im for _, im in imagenes], patron, a.lado_mm, charuco=charuco, **kw)
     except ValueError as e:
         sys.exit(f"error: {e}")
 
@@ -91,15 +117,15 @@ def main():
 
     if a.guardar_esquinas:
         os.makedirs(a.guardar_esquinas, exist_ok=True)
-        M = puntos_tablero(a.columnas, a.filas, a.lado_mm)
         for j, k in enumerate(res.imagenes_usadas):
             ruta, img = imagenes[idx[k]]
             vis = img.copy()
             R, t = res.poses[j]
-            for p in res.camara.proyectar(R, t, M):
-                cv2.circle(vis, (int(round(p[0])), int(round(p[1]))), 4, (0, 0, 255), 1)
-            esq = detectar_esquinas(img, patron)
-            if esq is not None:
+            d = detectar(img)
+            if d is not None:
+                M, esq = d
+                for p in res.camara.proyectar(R, t, M):
+                    cv2.circle(vis, (int(round(p[0])), int(round(p[1]))), 4, (0, 0, 255), 1)
                 for p in esq:
                     cv2.drawMarker(vis, (int(round(p[0])), int(round(p[1]))), (0, 255, 0), cv2.MARKER_CROSS, 8, 1)
                 cv2.circle(vis, (int(round(esq[0][0])), int(round(esq[0][1]))), 10, (255, 0, 0), 2)  # origen
@@ -111,10 +137,10 @@ def main():
         img = cv2.imread(a.foto_plano)
         if img is None:
             sys.exit(f"no se pudo leer {a.foto_plano}")
-        esq = detectar_esquinas(img, patron)
-        if esq is None:
+        d = detectar(img)
+        if d is None:
             sys.exit(f"no se detectó el tablero en {a.foto_plano}")
-        M = puntos_tablero(a.columnas, a.filas, a.lado_mm)
+        M, esq = d
         R, t, rms = estimar_pose(res.camara, M, esq)
         plano = PlanoCordon(R, t, a.altura_mm)
         plano.guardar(a.salida_plano)

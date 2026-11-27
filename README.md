@@ -28,7 +28,7 @@ El código forma parte de un proyecto más amplio sobre el control del ancho del
 | `argos_vision/sintetico.py` | Generador de imágenes sintéticas con verdad conocida (tableros y cordones), usado por la demostración y las pruebas. |
 | `scripts/` | Programas de línea de órdenes: `generar_tablero.py`, `calibrar_camara.py`, `medir_ancho.py`, `demo_sintetico.py`. |
 | `tableros/` | Tableros de calibración listos para imprimir, en carta, doble carta, A4 y A3. |
-| `tests/` | 72 pruebas automáticas (`pytest`), 23 de ellas del algoritmo de Barjuei. |
+| `tests/` | 74 pruebas automáticas (`pytest`), 23 de ellas del algoritmo de Barjuei y 2 del tablero ChArUco. |
 | `ejemplos/` | Salidas de la demostración: calibración, plano, mosaicos de fotogramas, vista rectificada, series CSV, figura y resultados. |
 
 ---
@@ -111,6 +111,14 @@ python3 scripts/generar_tablero.py --columnas 9 --filas 6 --lado-mm 25 --pagina 
 
 Las columnas y filas cuentan **esquinas interiores**, no casillas. Hay que imprimirlo al 100 % (sin «ajustar a la página»), comprobar con una regla que la barra impresa mide 100 mm, pegarlo sobre algo rígido y plano, y medir con calibrador el lado real de una casilla: esa medida, no la nominal, es la que se pasa a `--lado-mm`.
 
+**Tablero ChArUco (recomendado en la BOD2).** La boquilla ocupa el centro de la imagen, justo donde se mide el cordón, así que un tablero de ajedrez casi nunca se ve completo allí, y un tablero de ajedrez incompleto no sirve: como todas las casillas son iguales, no se sabe qué esquina es cuál. Un tablero ChArUco lleva un marcador ArUco (un pequeño código cuadrado) dentro de cada casilla blanca, y cada esquina queda identificada por sus marcadores vecinos; por eso cada foto aporta las esquinas que se ven, aunque la boquilla, una mano o el texto de la cámara tapen el resto. En `tableros/` hay tres: `charuco_7x5_32mm_carta.pdf` y `charuco_7x5_32mm_A4.pdf` (7 × 5 casillas de 32 mm, marcadores de 24 mm) y `charuco_9x6_40mm_doble_carta.pdf` (9 × 6 casillas de 40 mm, marcadores de 30 mm). Se imprimen igual que los otros, y se miden con calibrador la casilla y el marcador. Para otros tamaños:
+
+```bash
+python3 scripts/generar_tablero.py --charuco 7x5 --lado-mm 32 --marcador-mm 24 --pagina carta --salida charuco.pdf
+```
+
+Con ChArUco, `C x F` cuenta **casillas**, no esquinas. Hace falta OpenCV 4.7 o posterior.
+
 ### 3.2 Calibrar la cámara
 
 Se toman entre 10 y 20 fotos del tablero con la cámara ya montada y enfocada como se usará, con el tablero en orientaciones distintas (inclinado hacia varios lados, no siempre paralelo a la imagen) y cubriendo entre todas la imagen entera, también las esquinas.
@@ -119,6 +127,15 @@ Se toman entre 10 y 20 fotos del tablero con la cámara ya montada y enfocada co
 python3 scripts/calibrar_camara.py "fotos/*.jpg" --columnas 9 --filas 6 --lado-mm 25 \
         --salida calibracion.json --guardar-esquinas revision/
 ```
+
+Con un tablero ChArUco se cambian `--columnas` y `--filas` por `--charuco` y se añade el lado del marcador:
+
+```bash
+python3 scripts/calibrar_camara.py "fotos/*.jpg" --charuco 7x5 --lado-mm 32 --marcador-mm 24 \
+        --salida calibracion.json --guardar-esquinas revision/
+```
+
+Una foto se usa si se ven al menos 8 esquinas que no estén alineadas.
 
 El programa muestra la tabla de convergencia, los parámetros con su error estándar, el estado de cada restricción y avisos si la calibración es dudosa: pocas orientaciones distintas, imagen mal cubierta, distorsión no significativa, problema mal condicionado o error de reproyección alto. Un RMS por debajo de 0.5 px es normal; uno mayor de 1 px indica un problema (tablero no plano, desenfoque, esquinas mal detectadas). Las fotos cuyo error es muy superior al de las demás se descartan solas y se avisa de ello. Con `--huber 1` se usa la pérdida robusta de §6.4. Si algún aviso es grave, la calibración se marca como **no fiable** (§6.5): el programa lo dice al guardarla y termina con el código de salida 2, para que un guion que lo llame no siga adelante sin darse cuenta.
 
@@ -188,10 +205,10 @@ Para usar el algoritmo de Barjuei basta cambiar los parámetros: `MonitorExtrusi
 
 ```bash
 python3 scripts/demo_sintetico.py            # unos 3.5 minutos; --rapido para una versión corta
-python3 -m pytest tests -q                   # 72 pruebas, unos 10 s
+python3 -m pytest tests -q                   # 74 pruebas, unos 10 s
 ```
 
-Dos de las 72 pruebas miden la figura 5 del artículo de Kazemian, que se extrae de su PDF. Como el PDF no está en el repositorio, esas dos pruebas se saltan salvo que se indique dónde está: `ARGOS_PDF_KAZEMIAN=/ruta/al/articulo.pdf python3 -m pytest tests -q`.
+Dos de las 74 pruebas miden la figura 5 del artículo de Kazemian, que se extrae de su PDF. Como el PDF no está en el repositorio, esas dos pruebas se saltan salvo que se indique dónde está: `ARGOS_PDF_KAZEMIAN=/ruta/al/articulo.pdf python3 -m pytest tests -q`.
 
 La demostración genera las imágenes, calibra, mide y escribe todo en `ejemplos/`; el texto completo de sus resultados está en [`ejemplos/resultados_demo.txt`](ejemplos/resultados_demo.txt).
 
