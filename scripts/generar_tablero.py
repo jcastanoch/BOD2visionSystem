@@ -84,10 +84,6 @@ def tablero_pdf(columnas: int, filas: int, lado_mm: float, pagina: str, salida: 
     yb = max(3.0, margen_inf / 2.0 - 1.0)
     ax.add_patch(Rectangle((10.0, yb), 100.0, 1.2, color="black", lw=0))
     ax.text(112.0, yb + 0.6, "100 mm: compruebe con una regla", va="center", fontsize=7)
-    ax.text(W / 2.0, H - (H - bh) / 4.0,
-            f"{columnas} x {filas} esquinas interiores; casilla de {lado_mm:g} mm. Imprimir al 100 % "
-            "(sin ajustar a la página), pegar sobre algo rígido y medir una casilla con calibrador.",
-            ha="center", va="center", fontsize=7)
     fig.savefig(salida)
     plt.close(fig)
     print(f"{salida}: {nx} x {ny} casillas de {lado_mm:g} mm ({bw:.0f} x {bh:.0f} mm) en {pagina} apaisado")
@@ -121,10 +117,6 @@ def charuco_pdf(cx: int, cy: int, lado_mm: float, marcador_mm: float, diccionari
     yb = max(3.0, y0 / 2.0 - 1.0)
     ax.add_patch(Rectangle((10.0, yb), 100.0, 1.2, color="black", lw=0))
     ax.text(112.0, yb + 0.6, "100 mm: compruebe con una regla", va="center", fontsize=7)
-    ax.text(W / 2.0, H - (H - bh) / 4.0,
-            f"ChArUco {cx} x {cy} casillas de {lado_mm:g} mm, marcadores de {marcador_mm:g} mm ({diccionario}). "
-            "Imprimir al 100 % (sin ajustar a la página), pegar sobre algo rígido y medir casilla y marcador.",
-            ha="center", va="center", fontsize=7)
     fig.savefig(salida)
     plt.close(fig)
     print(f"{salida}: ChArUco {cx} x {cy} casillas de {lado_mm:g} mm, marcadores de {marcador_mm:g} mm, "
