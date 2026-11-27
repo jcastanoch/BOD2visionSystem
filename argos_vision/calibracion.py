@@ -87,9 +87,19 @@ def detectar_esquinas(imagen: np.ndarray, patron: tuple[int, int]) -> np.ndarray
     ``patron = (columnas, filas)`` de esquinas interiores. Devuelve un arreglo
     (columnas*filas, 2) en píxeles o ``None`` si no encuentra el tablero completo.
 
-    Prueba primero el detector por sectores de OpenCV (``findChessboardCornersSB``),
-    más exacto y tolerante al desenfoque; si falla, el clásico seguido de
-    ``cornerSubPix``.
+    Usa el detector por sectores de OpenCV (``findChessboardCornersSB``), más
+    exacto y tolerante al desenfoque, sobre varias versiones de la imagen, de la
+    más fiel a la más preprocesada, y se queda con la primera que funcione:
+
+    1. la imagen tal cual;
+    2. con el contraste igualado por zonas (CLAHE), para iluminación desigual;
+    3. suavizada con un gaussiano, para borrar los bloques de la compresión de video;
+    4. ampliada al doble, para tableros con casillas de pocos píxeles.
+
+    Las esquinas de la versión ampliada se devuelven en las coordenadas de la
+    imagen original. Si todo falla, prueba el detector clásico seguido de
+    ``cornerSubPix``. Una detección equivocada no pasa inadvertida: la
+    calibración descarta las imágenes cuyo error de reproyección es atípico.
     """
     import cv2
 
@@ -99,14 +109,26 @@ def detectar_esquinas(imagen: np.ndarray, patron: tuple[int, int]) -> np.ndarray
     if gris.dtype != np.uint8:
         gris = cv2.normalize(gris, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     patron = (int(patron[0]), int(patron[1]))
+
     if hasattr(cv2, "findChessboardCornersSB"):
         banderas = cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY
-        try:
-            ok, esquinas = cv2.findChessboardCornersSB(gris, patron, flags=banderas)
-        except cv2.error:
-            ok, esquinas = False, None
-        if ok:
-            return esquinas.reshape(-1, 2).astype(float)
+
+        def variantes():
+            yield gris, 1.0
+            yield cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gris), 1.0
+            yield cv2.GaussianBlur(gris, (5, 5), 1.0), 1.0
+            if max(gris.shape) <= 2000:
+                yield cv2.resize(gris, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC), 2.0
+
+        for img, escala in variantes():
+            try:
+                ok, esquinas = cv2.findChessboardCornersSB(img, patron, flags=banderas)
+            except cv2.error:
+                ok, esquinas = False, None
+            if ok:
+                # centro del píxel j en j: en la imagen ampliada x' = 2x + 0.5
+                return (esquinas.reshape(-1, 2).astype(float) - (escala - 1.0) / 2.0) / escala
+
     banderas = cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE
     ok, esquinas = cv2.findChessboardCorners(gris, patron, flags=banderas)
     if not ok:
