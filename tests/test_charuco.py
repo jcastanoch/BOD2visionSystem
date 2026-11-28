@@ -50,6 +50,19 @@ def test_detecta_esquinas_aunque_este_tapado():
     assert np.sqrt(np.mean(np.sum((m - real) ** 2, axis=1))) < 0.5
 
 
+def test_detecta_esquinas_junto_a_un_tapado_grande():
+    """Con media imagen tapada, las esquinas con un solo marcador vecino también cuentan."""
+    rng = np.random.default_rng(4)
+    (R, t), = poses_aleatorias(CAM, TAB.puntos(), 1, rng, distancia=(450.0, 550.0))
+    img = render(R, t, tapar=False, rng=rng)
+    cv2.circle(img, (CAM.ancho // 2, CAM.alto // 2), 110, 90, -1)
+    d = detectar_charuco(img, TAB)
+    assert d is not None
+    M, m = d
+    real = CAM.proyectar(R, t, M)
+    assert np.sqrt(np.mean(np.sum((m - real) ** 2, axis=1))) < 0.5
+
+
 def test_calibra_con_tableros_tapados():
     rng = np.random.default_rng(7)
     poses = poses_aleatorias(CAM, TAB.puntos(), 14, rng, distancia=(420.0, 650.0))

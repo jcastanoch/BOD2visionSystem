@@ -195,6 +195,41 @@ class TableroCharuco:
                     lado_mm=self.lado_mm, marcador_mm=self.marcador_mm, diccionario=self.diccionario)
 
 
+def _es_esquina_limpia(gris: np.ndarray, p: np.ndarray, lado_px: float) -> bool:
+    """Comprueba que alrededor de ``p`` se vea una esquina de tablero completa (una «X»).
+
+    Se leen las intensidades en dos círculos de radio 0.08 y 0.14 veces el lado de la
+    casilla en la imagen (menos de 0.177, para no entrar en el marcador de las casillas
+    blancas). En una esquina de tablero limpia cada círculo cruza cuatro
+    arcos que alternan claro y oscuro, de amplitud parecida (de 45 a 135 grados con la
+    perspectiva). Si algo tapa parte de la esquina (una mano, la boquilla) o el borde
+    de la imagen la corta, el patrón no tiene cuatro arcos alternos y la esquina se
+    descarta, porque su posición refinada no sería fiable.
+    """
+    import cv2
+
+    h, w = gris.shape
+    ang = np.linspace(0.0, 2.0 * np.pi, 72, endpoint=False)
+    for f in (0.08, 0.14):
+        r = max(2.5, f * lado_px)
+        xs = (p[0] + r * np.cos(ang)).astype(np.float32)
+        ys = (p[1] + r * np.sin(ang)).astype(np.float32)
+        if xs.min() < 0 or ys.min() < 0 or xs.max() > w - 1 or ys.max() > h - 1:
+            return False
+        v = cv2.remap(gris, xs.reshape(1, -1), ys.reshape(1, -1), cv2.INTER_LINEAR).ravel().astype(float)
+        lo, hi = np.percentile(v, 10), np.percentile(v, 90)
+        if hi - lo < 25.0:
+            return False
+        b = v > (lo + hi) / 2.0
+        cambios = np.flatnonzero(b != np.roll(b, 1))
+        if len(cambios) != 4:
+            return False
+        arcos = np.diff(np.r_[cambios, cambios[0] + len(b)]) * (360.0 / len(b))
+        if arcos.min() < 40.0 or arcos.max() > 140.0:
+            return False
+    return True
+
+
 def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: int = 8):
     """Detecta las esquinas visibles de un tablero ChArUco.
 
@@ -212,7 +247,14 @@ def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: 
     if gris.dtype != np.uint8:
         gris = cv2.normalize(gris, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     tab = tablero.tablero_cv()
-    det = cv2.aruco.CharucoDetector(tab)
+    # minMarkers = 1: una esquina se acepta con un solo marcador vecino visible (con 2,
+    # el valor por defecto, se pierden casi todas las esquinas junto a una mano o a la
+    # boquilla); cornerSubPix la refina después y las imágenes con errores atípicos se
+    # descartan en la calibración.
+    param = cv2.aruco.CharucoParameters()
+    param.minMarkers = 1
+    param.tryRefineMarkers = True
+    det = cv2.aruco.CharucoDetector(tab, param, cv2.aruco.DetectorParameters())
     variantes = [(gris, 1.0), (cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gris), 1.0)]
     if max(gris.shape) <= 2000:
         variantes.append((cv2.resize(gris, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC), 2.0))
@@ -230,6 +272,15 @@ def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: 
     if mejor is None:
         return None
     ids, m = mejor
+    # descarta las esquinas tapadas en parte o cortadas por el borde de la imagen
+    if len(m) >= 2:
+        d = np.linalg.norm(m[:, None, :] - m[None, :, :], axis=2)
+        np.fill_diagonal(d, np.inf)
+        lado_px = float(np.median(d.min(axis=1)))
+        limpia = np.array([_es_esquina_limpia(gris, q, lado_px) for q in m])
+        ids, m = ids[limpia], m[limpia]
+    if len(ids) < min_esquinas:
+        return None
     M = tablero.puntos()[ids]
     sv = np.linalg.svd(M - M.mean(axis=0), compute_uv=False)
     if sv[1] < 0.15 * sv[0]:
