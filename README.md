@@ -214,6 +214,26 @@ La demostración genera las imágenes, calibra, mide y escribe todo en `ejemplos
 
 ---
 
+### 3.7 Medir con la cámara oblicua de la BOD2: método de las estrías
+
+Con la cámara del cabezal, el cordón y el piso tienen el mismo gris, así que Kazemian y Barjuei rechazan los fotogramas. En cambio, la boquilla deja en la cara de arriba del cordón 4 ranuras longitudinales separadas 10 mm, y las caras laterales quedan lisas. `argos_vision/estrias.py` aprovecha esas ranuras:
+
+1. Busca la zona estriada cerca de la punta de la boquilla. Para eso usa los valles de la hessiana y la coherencia del tensor de estructura, que además da la dirección del cordón.
+2. En varias estaciones toma un perfil de brillo perpendicular al cordón y exige exactamente 4 ranuras regulares más un borde a cada lado, con las posiciones refinadas a subpíxel.
+3. Calcula el ancho con la separación entre ranuras como regla local, que no depende de la perspectiva:
+
+$$
+W = 10\ \mathrm{mm} \cdot \frac{d_{\mathrm{bordes}}}{p}
+$$
+
+4. Acepta el fotograma solo si al menos 4 estaciones coinciden entre sí con menos de 10 % de diferencia.
+
+```bash
+python scripts/medir_ancho_estrias.py videosMedicion1/videoAncho1.mp4 --cada 5 --csv anchos_estrias.csv --video-salida anotado_estrias.mp4
+```
+
+Sobre 83 fotogramas del video real aceptó 22, con 51.3 ± 1.4 mm (nominal 50 mm), y rechazó todos los fotogramas sin impresión. Hay dos cosas que todavía no están comprobadas: la exactitud con cordones más anchos o más angostos que el nominal, y que siempre mida el tramo más reciente. Los parámetros de la boquilla se cambian con `--paso-mm`, `--surcos` y `--boquilla`.
+
 ## 4. El algoritmo de Kazemian et al. (2019)
 
 En el artículo, una cámara Logitech de 720p va sujeta al extrusor, mirando de frente la cara superior de la capa a 40 cm, y una Raspberry Pi 3 procesa el video con OpenCV ([Kazemian et al., 2019](https://doi.org/10.1016/j.autcon.2019.01.022), §2). La tabla resume el algoritmo de su §3, dónde está en el código y qué valores publica el artículo.

@@ -1,0 +1,42 @@
+import numpy as np
+import pytest
+
+from argos_vision.estrias import ParametrosEstrias, ancho_de_perfil, medir_fotograma
+
+
+def perfil_sintetico(p=9.0, borde=1.3, n=4, prof=40.0, ruido=0.0, semilla=0):
+    """Cara superior con n ranuras separadas p y bordes a borde*p de las ranuras extremas."""
+    u = np.arange(-80, 81, dtype=float)
+    y = np.full_like(u, 120.0)
+    centro = (n - 1) * p / 2
+    lineas = [-centro - borde * p] + [-centro + k * p for k in range(n)] + [centro + borde * p]
+    for c in lineas:
+        y -= prof * np.exp(-0.5 * ((u - c) / 1.5) ** 2)
+    y[u > lineas[-1] + 1.5] += 40  # cara lateral clara, como en la vista oblicua
+    y += np.random.default_rng(semilla).normal(0, ruido, u.size)
+    return y, lineas
+
+
+@pytest.mark.parametrize("borde", [1.0, 1.3, 1.8])
+def test_ancho_de_perfil_recupera_el_ancho(borde):
+    par = ParametrosEstrias()
+    y, lin = perfil_sintetico(borde=borde, ruido=1.0)
+    res = ancho_de_perfil(y, par)
+    assert res is not None
+    w, _, p = res
+    esperado = 10.0 * (lin[-1] - lin[0]) / 9.0
+    assert abs(w - esperado) < 1.5
+    assert abs(p - 9.0) < 0.5
+
+
+def test_rechaza_perfil_con_ranuras_de_mas():
+    par = ParametrosEstrias()
+    y, _ = perfil_sintetico(n=6)
+    assert ancho_de_perfil(y, par) is None
+
+
+def test_rechaza_fotograma_sin_cordon():
+    rng = np.random.default_rng(1)
+    im = (rng.normal(140, 12, (540, 960, 3))).clip(0, 255).astype(np.uint8)
+    r = medir_fotograma(im)
+    assert not r.valido
