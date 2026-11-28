@@ -87,19 +87,21 @@ def detectar_esquinas(imagen: np.ndarray, patron: tuple[int, int]) -> np.ndarray
     ``patron = (columnas, filas)`` de esquinas interiores. Devuelve un arreglo
     (columnas*filas, 2) en píxeles o ``None`` si no encuentra el tablero completo.
 
-    Usa el detector por sectores de OpenCV (``findChessboardCornersSB``), más
-    exacto y tolerante al desenfoque, sobre varias versiones de la imagen, de la
-    más fiel a la más preprocesada, y se queda con la primera que funcione:
+    Trabaja en dos etapas para no gastar segundos en las imágenes sin tablero:
 
-    1. la imagen tal cual;
-    2. con el contraste igualado por zonas (CLAHE), para iluminación desigual;
-    3. suavizada con un gaussiano, para borrar los bloques de la compresión de video;
-    4. ampliada al doble, para tableros con casillas de pocos píxeles.
+    1. **Búsqueda rápida** en una copia reducida (lado mayor de unos 960 px), con
+       el detector por sectores de OpenCV (``findChessboardCornersSB``) sin
+       búsqueda exhaustiva, sobre la imagen tal cual, con el contraste igualado por
+       zonas (CLAHE) y suavizada (para borrar los bloques de la compresión), y por
+       último con el detector clásico. Si ninguna encuentra el tablero completo, la
+       imagen se descarta.
+    2. **Precisión** a tamaño completo: el detector por sectores con
+       ``CALIB_CB_ACCURACY`` en la versión que funcionó; si a tamaño completo no
+       encuentra el tablero, se refinan con ``cornerSubPix`` las esquinas halladas
+       en la copia reducida.
 
-    Las esquinas de la versión ampliada se devuelven en las coordenadas de la
-    imagen original. Si todo falla, prueba el detector clásico seguido de
-    ``cornerSubPix``. Una detección equivocada no pasa inadvertida: la
-    calibración descarta las imágenes cuyo error de reproyección es atípico.
+    Una detección equivocada no pasa inadvertida: la calibración descarta las
+    imágenes cuyo error de reproyección es atípico.
     """
     import cv2
 
@@ -109,33 +111,51 @@ def detectar_esquinas(imagen: np.ndarray, patron: tuple[int, int]) -> np.ndarray
     if gris.dtype != np.uint8:
         gris = cv2.normalize(gris, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     patron = (int(patron[0]), int(patron[1]))
+    tiene_sb = hasattr(cv2, "findChessboardCornersSB")
 
-    if hasattr(cv2, "findChessboardCornersSB"):
-        banderas = cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY
+    def variante(img, k):
+        if k == 1:
+            return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(img)
+        if k == 2:
+            return cv2.GaussianBlur(img, (5, 5), 1.0)
+        return img
 
-        def variantes():
-            yield gris, 1.0
-            yield cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gris), 1.0
-            yield cv2.GaussianBlur(gris, (5, 5), 1.0), 1.0
-            if max(gris.shape) <= 2000:
-                yield cv2.resize(gris, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC), 2.0
+    def sb(img, banderas):
+        try:
+            ok, e = cv2.findChessboardCornersSB(img, patron, flags=banderas)
+        except cv2.error:
+            return None
+        return e.reshape(-1, 2).astype(float) if ok else None
 
-        for img, escala in variantes():
-            try:
-                ok, esquinas = cv2.findChessboardCornersSB(img, patron, flags=banderas)
-            except cv2.error:
-                ok, esquinas = False, None
-            if ok:
-                # centro del píxel j en j: en la imagen ampliada x' = 2x + 0.5
-                return (esquinas.reshape(-1, 2).astype(float) - (escala - 1.0) / 2.0) / escala
+    # 1. búsqueda rápida en una copia reducida
+    f = min(1.0, 960.0 / max(gris.shape))
+    peq = gris if f == 1.0 else cv2.resize(gris, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+    hallado = None
+    if tiene_sb:
+        for k in range(3):
+            e = sb(variante(peq, k), cv2.CALIB_CB_NORMALIZE_IMAGE)
+            if e is not None:
+                hallado = (k, e)
+                break
+    if hallado is None:
+        ok, e = cv2.findChessboardCorners(peq, patron, flags=cv2.CALIB_CB_ADAPTIVE_THRESH |
+                                          cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_FAST_CHECK)
+        if not ok:
+            return None
+        hallado = (None, e.reshape(-1, 2).astype(float))
 
-    banderas = cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE
-    ok, esquinas = cv2.findChessboardCorners(gris, patron, flags=banderas)
-    if not ok:
-        return None
+    # 2. precisión a tamaño completo
+    k, e_peq = hallado
+    if tiene_sb:
+        e = sb(variante(gris, k or 0), cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_ACCURACY)
+        if e is not None:
+            return e
+    # centro del píxel j en j: x = (x' + 0.5) / f - 0.5
+    e = ((e_peq + 0.5) / f - 0.5).astype(np.float32)
+    ventana = max(3, int(round(2.0 / f)) + 2)
     criterio = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 1e-3)
-    esquinas = cv2.cornerSubPix(gris, esquinas.astype(np.float32), (7, 7), (-1, -1), criterio)
-    return esquinas.reshape(-1, 2).astype(float)
+    e = cv2.cornerSubPix(gris, e.reshape(-1, 1, 2), (ventana, ventana), (-1, -1), criterio)
+    return e.reshape(-1, 2).astype(float)
 
 
 # ---------------------------------------------------------------------------
@@ -816,7 +836,7 @@ def calibrar(M_lista, m_lista, ancho: int, alto: int, *, cotas: Cotas | None = N
     return out
 
 
-def calibrar_imagenes(imagenes, patron: tuple[int, int], lado_mm: float, **kw):
+def calibrar_imagenes(imagenes, patron: tuple[int, int], lado_mm: float, progreso=None, **kw):
     """Paso 3 + :func:`calibrar`. ``imagenes`` es una lista de arreglos (BGR o gris).
 
     Devuelve ``(resultado, indices_detectados)``; ``resultado.imagenes_usadas``
@@ -831,6 +851,8 @@ def calibrar_imagenes(imagenes, patron: tuple[int, int], lado_mm: float, **kw):
         elif img.shape[:2] != (alto, ancho):
             raise ValueError("todas las imágenes de calibración deben tener el mismo tamaño")
         esq = detectar_esquinas(img, patron)
+        if progreso is not None:
+            progreso(i, len(imagenes), esq is not None)
         if esq is not None:
             M_lista.append(M)
             m_lista.append(esq)
