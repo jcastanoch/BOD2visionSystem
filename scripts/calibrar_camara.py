@@ -92,14 +92,17 @@ def main():
     if a.huber:
         kw.update(perdida="huber", escala_huber=a.huber)
     try:
-        res, idx = calibrar_imagenes([im for _, im in imagenes], patron, a.lado_mm, charuco=charuco, **kw)
+        print(f"Buscando el tablero en {len(imagenes)} imágenes...", flush=True)
+
+        def progreso(i, n, ok):
+            print(f"  [{i + 1}/{n}] {os.path.basename(imagenes[i][0])}: {'tablero' if ok else 'sin tablero'}", flush=True)
+
+        res, idx = calibrar_imagenes([im for _, im in imagenes], patron, a.lado_mm, charuco=charuco,
+                                     progreso=progreso, **kw)
     except ValueError as e:
         sys.exit(f"error: {e}")
 
     print(f"Tablero detectado en {len(idx)} de {len(imagenes)} imágenes.")
-    for i, (r, _) in enumerate(imagenes):
-        if i not in idx:
-            print(f"  sin tablero: {r}")
     print(res.resumen())
     print("  RMS por imagen (px):")
     for j, k in enumerate(res.imagenes_usadas):
