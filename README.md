@@ -234,6 +234,20 @@ python scripts/medir_ancho_estrias.py videosMedicion1/videoAncho1.mp4 --cada 5 -
 
 Sobre 83 fotogramas del video real aceptó 22, con 51.3 ± 1.4 mm (nominal 50 mm), y rechazó todos los fotogramas sin impresión. Hay dos cosas que todavía no están comprobadas: la exactitud con cordones más anchos o más angostos que el nominal, y que siempre mida el tramo más reciente. Los parámetros de la boquilla se cambian con `--paso-mm`, `--surcos` y `--boquilla`.
 
+### 3.8 Variante sin punto de depósito: surcos buscados con la FFT
+
+`scripts/medir_ancho_surcos_fft.py` usa la misma regla local, la separación de 10 mm entre surcos, pero no necesita saber dónde está la boquilla. Recorre toda la imagen en parches de 128 px y, con la FFT 2D blanqueada, busca los que tienen un patrón periódico fuerte. En cada uno toma un perfil perpendicular a los surcos y cuenta los picos. Acepta la zona si hay de 4 a 9 picos regulares con un paso de 12 a 30 px. El ancho es la distancia entre los picos extremos dividida por el paso.
+
+```bash
+python scripts/medir_ancho_surcos_fft.py "fotogramasAncho1/*.jpg" --salida medicionAncho1
+```
+
+Deja una imagen anotada por fotograma y `ancho_surcos_fft.csv`, con una fila por zona. Sobre los 83 fotogramas de `videoAncho1` (uno de cada 300) encontró zonas fiables en 71. En 102 de las 169 zonas aparecen 6 surcos, con 50.8 mm de mediana (p10 49.0, p90 52.8).
+
+No importa que el perfil se trace perpendicular a los surcos en la imagen y no en el mundo. Cualquier recta que cruce surcos paralelos e igualmente espaciados los corta en puntos igualmente espaciados, así que el ancho y el paso en píxeles cambian en la misma proporción.
+
+**Limitación:** como los surcos los deja la boquilla, la distancia entre los extremos casi siempre da el mismo número de pasos. La variante sirve como regla (cuántos px son 1 cm en cada zona de la imagen), pero no detecta por sí sola un cordón aplastado o desbordado. Para eso hacen falta los bordes reales del cordón, que es lo que mide el método de las estrías (§3.7).
+
 ## 4. El algoritmo de Kazemian et al. (2019)
 
 En el artículo, una cámara Logitech de 720p va sujeta al extrusor, mirando de frente la cara superior de la capa a 40 cm, y una Raspberry Pi 3 procesa el video con OpenCV ([Kazemian et al., 2019](https://doi.org/10.1016/j.autcon.2019.01.022), §2). La tabla resume el algoritmo de su §3, dónde está en el código y qué valores publica el artículo.
