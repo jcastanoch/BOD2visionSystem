@@ -234,6 +234,38 @@ python scripts/medir_ancho_estrias.py videosMedicion1/videoAncho1.mp4 --cada 5 -
 
 Sobre 83 fotogramas del video real aceptó 22, con 51.3 ± 1.4 mm (nominal 50 mm), y rechazó todos los fotogramas sin impresión. Hay dos cosas que todavía no están comprobadas: la exactitud con cordones más anchos o más angostos que el nominal, y que siempre mida el tramo más reciente. Los parámetros de la boquilla se cambian con `--paso-mm`, `--surcos` y `--boquilla`.
 
+### 3.8 Versión con IA compacta: PerfilNet (red 1D sobre perfiles)
+
+`argos_vision/ia_perfil.py` sustituye la lectura de cada perfil del método de las estrías (§3.7) por una red convolucional 1D de **5 363 parámetros (21 kB)**. Todo lo demás se mantiene: el mapa de estriado, las estaciones alrededor de la boquilla, la dirección transversal y el consenso entre estaciones. Para cada muestra del perfil, la red da la probabilidad de *borde*, de *ranura* y de *dentro del cordón*. El ancho sale igual que en §3.7, $W = 10\ \mathrm{mm}\cdot d_{\mathrm{bordes}}/p$. No usa PyTorch ni ONNX: entrena y corre solo con NumPy y OpenCV.
+
+**Etiquetas.** Son pseudo-etiquetas del método de las estrías. `scripts/ia_generar_dataset.py` recorre el video y, en cada fotograma que ese método acepta, guarda los perfiles de las estaciones del consenso con sus bordes y ranuras. Como ejemplos negativos toma perfiles en puntos sin estriado. Sobre `videoAncho1.mp4`, con uno de cada 5 fotogramas, salieron 17 197 perfiles con cordón y 19 756 sin cordón. El entrenamiento (`scripts/ia_entrenar.py`) agrega estos aumentos: escala de 0.7 a 1.4, desplazamiento, espejo, ruido, desenfoque, contraste y oclusiones. Tarda unos 15 minutos en la CPU de un portátil. La prueba se separa en el tiempo: los fotogramas desde el 19 215 quedan para prueba.
+
+**Resultado por perfil, en la parte de prueba.** Lee 2 979 de 3 019 perfiles válidos, con un error medio de 0.50 mm frente al método de las estrías (p95 1.05 mm). Da 53 falsos positivos en 4 384 perfiles sin cordón.
+
+```bash
+python scripts/ia_generar_dataset.py videosMedicion1/videoAncho1.mp4 --cada 5 --salida datos/perfiles.npz
+python scripts/ia_entrenar.py datos/perfiles.npz --salida modelos/perfilnet.npz --epocas 25
+python scripts/medir_ancho_ia.py videosMedicion1/videoAncho1.mp4 --modelo modelos/perfilnet.npz --cada 5 --comparar
+```
+
+**Comparación por fotograma.** Se compara con el método de las estrías y con la U-Net de la rama `ancho-ia` (A). El conjunto "video" son 988 fotogramas, uno de cada 5 desde el 19 755, que PerfilNet no vio al entrenar. "Fuera" es la fracción de medidas fuera de 45 a 57 mm, con un nominal de 50 mm. No hay verdad medida con metro, así que "fuera" y la diferencia con las estrías son solo indicadores.
+
+| | Estrías | A: U-Net 2D | B: PerfilNet 1D |
+|---|---|---|---|
+| Fotogramas con medida, 83 fotogramas | 22 (27 %) | 32 (39 %) | 33 (40 %) |
+| Fotogramas con medida, video | 150 (15 %) | 266 (27 %) | 261 (26 %) |
+| Mediana, video | 51.3 mm | 50.6 mm | 51.2 mm |
+| p5–p95, video | 49.4–53.7 | 48.7–60.8 | 49.1–63.6 |
+| Fuera de 45–57 mm, video | 1 % | 21 % | 13 % |
+| \|IA − estrías\| mediana (p90), video | — | 1.46 (8.9) mm | 0.57 (2.4) mm |
+| Parámetros / tamaño del modelo | — | 31 585 / 135 kB | 5 363 / 21 kB |
+| Tiempo por fotograma, 1 hilo, PC x86 | 72 ms | 65 ms | 65 ms (la red: 9 ms) |
+| Dependencias en la Pi | NumPy, OpenCV | OpenCV DNN + ONNX | NumPy, OpenCV |
+
+Las dos redes miden en casi el doble de fotogramas que el método de las estrías. PerfilNet se queda mucho más cerca de su maestro (0.57 mm de diferencia mediana) y tiene menos medidas atípicas que la U-Net. En las dos IA, las medidas atípicas vienen de las esquinas y de los anillos curvos cerca de la boquilla, y de estaciones que caen sobre la pared lateral de capas apiladas. Ahí el perfil cruza el cordón en diagonal y el ancho se infla. En tiempo, PerfilNet no gana: el 85 % del tiempo es el mapa de estriado clásico. Su ventaja está en el tamaño (21 kB) y en no depender de ONNX.
+
+**Pendiente.** Hay que comprobarla con anchos medidos con metro, incluidos cordones más anchos y más angostos que el nominal. También falta etiquetar a mano bordes en curvas, para que la red deje de heredar los límites de su maestro, y descartar estaciones en las curvas comparando la dirección de estaciones vecinas.
+
 ## 4. El algoritmo de Kazemian et al. (2019)
 
 En el artículo, una cámara Logitech de 720p va sujeta al extrusor, mirando de frente la cara superior de la capa a 40 cm, y una Raspberry Pi 3 procesa el video con OpenCV ([Kazemian et al., 2019](https://doi.org/10.1016/j.autcon.2019.01.022), §2). La tabla resume el algoritmo de su §3, dónde está en el código y qué valores publica el artículo.
