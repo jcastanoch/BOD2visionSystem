@@ -266,6 +266,31 @@ Las dos redes miden en casi el doble de fotogramas que el método de las estría
 
 **Pendiente.** Hay que comprobarla con anchos medidos con metro, incluidos cordones más anchos y más angostos que el nominal. También falta etiquetar a mano bordes en curvas, para que la red deje de heredar los límites de su maestro, y descartar estaciones en las curvas comparando la dirección de estaciones vecinas.
 
+
+### 3.9 Medir con la cámara oblicua: líneas y distancias (adaptación de Rill-García et al., 2022)
+
+[Rill-García et al. (2022)](https://doi.org/10.1016/j.addma.2022.103175) vigilan la impresión 3D de concreto con una cámara lateral junto a la boquilla. Segmentan las líneas oscuras entre capas con una red neuronal (U-VGG19), adelgazan esa segmentación hasta un esqueleto de 1 píxel y miden el ancho local con una transformada de distancia. La transformada de distancia asigna a cada píxel la distancia al píxel de línea más cercano, así que la medida no necesita conocer la dirección de las capas y sirve igual en las curvas. De todas las fuentes revisadas es la que mejor encaja con lo que se vio en este video: Kazemian y Barjuei separan el cordón del piso por el color, y aquí tienen el mismo gris; los métodos con Mask R-CNN o con cámaras de profundidad necesitan modelos grandes u otro hardware.
+
+`argos_vision/rill_garcia.py` adapta esa idea a la cámara del cabezal de la BOD2:
+
+1. **Líneas.** Las líneas son las 4 ranuras y los 2 bordes de la cara superior. Se buscan con los valles de la hessiana y un umbral con histéresis, y se adelgazan con el algoritmo de Zhang y Suen (1984). El esqueleto se corta en las uniones para que una ranura que toca un borde cuente como dos líneas.
+2. **Saltos.** Desde un punto de una línea (una "estación") se salta al punto más cercano de la línea no visitada más cercana, con la transformada de distancia de OpenCV, y así hasta cruzar el cordón hacia un lado y luego hacia el otro. Cada salto es la distancia perpendicular local entre dos líneas vecinas. Una estación sirve solo si da exactamente 5 saltos (6 líneas), sin giros de más de 35° entre saltos y con los saltos interiores parecidos entre sí.
+3. **Escala.** Como las ranuras están separadas 10 mm, la media $\bar{s}$ de los 3 saltos interiores hace de regla local:
+
+$$
+W = 10\ \mathrm{mm} \cdot \frac{s_1 + s_2 + s_3 + s_4 + s_5}{\bar{s}}
+$$
+
+4. **Consenso.** Igual que en §3.7, el fotograma se acepta solo si al menos 4 estaciones coinciden con menos de 10 % de diferencia.
+
+```bash
+python scripts/medir_ancho_rill_garcia.py videosMedicion1/videoAncho1.mp4 --cada 5 --csv anchos_rill.csv --video-salida anotado_rill.mp4
+```
+
+Sobre los mismos 83 fotogramas aceptó 24, con 50.7 ± 1.5 mm, y no aceptó ningún fotograma sin impresión. En los 16 fotogramas que también acepta el método de las estrías, la diferencia es −0.4 ± 1.5 mm. Tarda unos 130 ms por fotograma en un PC. Los parámetros (por ejemplo, el margen de 12 px a las puntas de las líneas) se ajustaron con estos mismos fotogramas, así que hace falta probarlo en otros videos.
+
+La red U-VGG19 del artículo se probó sin reentrenar sobre fotogramas de la BOD2, a escala 1 y 2, y no marca las ranuras: fue entrenada con otra cámara, otra escala y líneas entre capas, no con ranuras en la cara de arriba. Además tiene 39 millones de parámetros, demasiado para una Raspberry Pi. Sus pesos tienen licencia CC BY-NC-SA ([repositorio de los autores](https://github.com/Sutadasuto/3dcp_cv_monitoring_inline)) y no se incluyen aquí.
+
 ## 4. El algoritmo de Kazemian et al. (2019)
 
 En el artículo, una cámara Logitech de 720p va sujeta al extrusor, mirando de frente la cara superior de la capa a 40 cm, y una Raspberry Pi 3 procesa el video con OpenCV ([Kazemian et al., 2019](https://doi.org/10.1016/j.autcon.2019.01.022), §2). La tabla resume el algoritmo de su §3, dónde está en el código y qué valores publica el artículo.
@@ -719,7 +744,9 @@ Con luz desigual, foco de luz, brillos, ruido, desenfoque, contraste bajo o text
 * National Instruments. *NI Vision for LabVIEW API Reference*: [IMAQ Rake 3](https://www.ni.com/docs/en-US/bundle/ni-vision-labview-api-ref/page/imaqvision/imaq_rake_3.html) e [IMAQ Find Edge](https://www.ni.com/docs/en-US/bundle/ni-vision-labview-api-ref/page/imaqvision/imaq_find_edge.html). Consultado en noviembre de 2026.
 * Nocedal, J. y Wright, S. J. (2006). *Numerical Optimization*, 2.ª ed. Springer. https://doi.org/10.1007/978-0-387-40065-5
 * Otsu, N. (1979). A threshold selection method from gray-level histograms. *IEEE Transactions on Systems, Man, and Cybernetics*, 9(1), 62–66. https://doi.org/10.1109/TSMC.1979.4310076
+* Rill-García, R., Dokladalova, E., Dokládal, P., Caron, J.-F., Mesnil, R., Margerit, P. y Charrier, M. (2022). Inline monitoring of 3D concrete printing using computer vision. *Additive Manufacturing*, 60, 103175. https://doi.org/10.1016/j.addma.2022.103175
 * Savitzky, A. y Golay, M. J. E. (1964). Smoothing and differentiation of data by simplified least squares procedures. *Analytical Chemistry*, 36(8), 1627–1639. https://doi.org/10.1021/ac60214a047
 * Shojaei Barjuei, E., Courteille, E., Rangeard, D., Marie, F. y Perrot, A. (2022). Real-time vision-based control of industrial manipulators for layer-width setting in concrete 3D printing applications. *Advances in Industrial and Manufacturing Engineering*, 5, 100094. https://doi.org/10.1016/j.aime.2022.100094
+* Zhang, T. Y. y Suen, C. Y. (1984). A fast parallel algorithm for thinning digital patterns. *Communications of the ACM*, 27(3), 236–239. https://doi.org/10.1145/357994.358023
 * Zhang, Z. (1998, revisado en 2008). *A flexible new technique for camera calibration*. Informe técnico MSR-TR-98-71, Microsoft Research. https://www.microsoft.com/en-us/research/publication/a-flexible-new-technique-for-camera-calibration/
 * Zhang, Z. (2000). A flexible new technique for camera calibration. *IEEE Transactions on Pattern Analysis and Machine Intelligence*, 22(11), 1330–1334. https://doi.org/10.1109/34.888718
