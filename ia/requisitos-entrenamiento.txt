@@ -1,0 +1,4 @@
+# Solo para entrenar o reexportar el modelo (en un PC). En la Raspberry Pi basta con
+# numpy y opencv-python-headless (requirements.txt del repo): el modelo corre con OpenCV DNN.
+torch>=2.2
+onnx>=1.15

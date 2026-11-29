@@ -234,6 +234,10 @@ python scripts/medir_ancho_estrias.py videosMedicion1/videoAncho1.mp4 --cada 5 -
 
 Sobre 83 fotogramas del video real aceptó 22, con 51.3 ± 1.4 mm (nominal 50 mm), y rechazó todos los fotogramas sin impresión. Hay dos cosas que todavía no están comprobadas: la exactitud con cordones más anchos o más angostos que el nominal, y que siempre mida el tramo más reciente. Los parámetros de la boquilla se cambian con `--paso-mm`, `--surcos` y `--boquilla`.
 
+### 3.8 Rama `ancho-ia`: red neuronal compacta para la Raspberry Pi
+
+La carpeta [`ia/`](ia/README.md) tiene una U-Net ligera (31 mil parámetros, 135 kB en ONNX) que segmenta la cara superior estriada del cordón. Corre con OpenCV DNN, sin PyTorch, y mide el ancho con la regla de las ranuras. Los detalles y resultados están en [`ia/README.md`](ia/README.md).
+
 ## 4. El algoritmo de Kazemian et al. (2019)
 
 En el artículo, una cámara Logitech de 720p va sujeta al extrusor, mirando de frente la cara superior de la capa a 40 cm, y una Raspberry Pi 3 procesa el video con OpenCV ([Kazemian et al., 2019](https://doi.org/10.1016/j.autcon.2019.01.022), §2). La tabla resume el algoritmo de su §3, dónde está en el código y qué valores publica el artículo.
