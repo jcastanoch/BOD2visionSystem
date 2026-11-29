@@ -50,10 +50,18 @@ def main():
     ap.add_argument("--comparar", action="store_true", help="medir también con el método clásico")
     ap.add_argument("--csv")
     ap.add_argument("--video-salida")
+    ap.add_argument("--perspectiva", action="store_true",
+                    help="ancho con homografía de la recta en vez de la regla afín (README §3.10)")
+    ap.add_argument("--max-curva", type=float, default=0.0,
+                    help="descarta estaciones donde las ranuras giran más de estos grados (0: no)")
+    ap.add_argument("--sin-recorte", action="store_true", help="calcula el mapa de estriado en toda la imagen")
+    ap.add_argument("--ranuras-flexibles", action="store_true",
+                    help="acepta perfiles con 4 o más ranuras (comportamiento anterior)")
     a = ap.parse_args()
 
     red = PerfilNet.cargar(a.modelo)
-    par = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo)
+    par = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo, perspectiva=a.perspectiva, max_curva_grados=a.max_curva, recorte_mapa=not a.sin_recorte,
+                            ranuras_exactas=not a.ranuras_flexibles)
     filas, t_ia, t_cl, escritor = [], [], [], None
     for n, t, im in fotogramas(a.fuente, a.cada, a.desde, a.max_fotogramas):
         if im is None:

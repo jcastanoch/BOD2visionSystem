@@ -63,10 +63,12 @@ def main():
     ap.add_argument("--objetivo-mm", type=float, default=50.0)
     ap.add_argument("--csv")
     ap.add_argument("--video-salida")
+    ap.add_argument("--perspectiva", action="store_true",
+                    help="ancho con homografía de la recta en vez de la regla afín (README §3.10)")
     a = ap.parse_args()
 
     bx, by = (float(v) for v in a.boquilla.split(","))
-    par = ParametrosRG(paso_mm=a.paso_mm, n_surcos=a.surcos, boquilla=(bx, by))
+    par = ParametrosRG(paso_mm=a.paso_mm, n_surcos=a.surcos, boquilla=(bx, by), perspectiva=a.perspectiva)
     filas, anchos, escritor = [], [], None
     for n, t, im in fotogramas(a.fuente, a.cada, a.desde, a.max_fotogramas):
         if im is None:

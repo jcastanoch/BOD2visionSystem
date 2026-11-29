@@ -38,7 +38,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .estrias import ParametrosEstrias, _franja, _franjas_utiles, _suave, mapa_estriado
+from .estrias import ParametrosEstrias, _franja, _franjas_utiles, _suave, es_recta, mapa_estriado
+from .perspectiva import ancho_proyectivo
 
 CAPAS = [  # (entrada, salida, núcleo, dilatación, relu)
     (1, 16, 7, 1, True),
@@ -237,6 +238,10 @@ def decodificar(prob, par: ParametrosEstrias, umbral=0.5, min_ranuras=3):
     bordes = _picos(prob[0], umbral)
     if len(ranuras) < min_ranuras or len(bordes) < 2:
         return None
+    if par.ranuras_exactas and len(ranuras) != par.n_surcos:
+        # más ranuras de las que deja la boquilla: el corte cruza otros cordones
+        # (pared de capas, vuelta con cordones vecinos) y el ancho saldría inflado
+        return None
     sp = np.diff(ranuras)
     if sp.std() / sp.mean() > 0.2:
         return None
@@ -249,6 +254,9 @@ def decodificar(prob, par: ParametrosEstrias, umbral=0.5, min_ranuras=3):
         return None
     e1, e2 = max(izq), min(der)
     conf = float(np.mean([prob[1][int(round(r))] for r in ranuras] + [prob[0][int(round(e1))], prob[0][int(round(e2))]]))
+    if par.perspectiva:
+        w = ancho_proyectivo([e1, *ranuras, e2], par.paso_mm)
+        return None if w is None else (w, [e1, *ranuras, e2], p, conf)
     return par.paso_mm * (e2 - e1) / p, [e1, *ranuras, e2], p, conf
 
 
@@ -300,6 +308,8 @@ def medir_fotograma(imagen, red: PerfilNet, par: ParametrosEstrias | None = None
         return ResultadoIA(False, "sin_estrias", escala=esc)
     puntos, perfiles, normales, origen = [], [], [], []
     for _, x, y in sorted(zip(r[sel], xs[sel], ys[sel]))[:max_estaciones]:
+        if not es_recta(m, ang, x, y, par):
+            continue
         a = ang[y, x]
         nrm = np.array([np.cos(a), np.sin(a)])
         us, s = _franja(g, (x, y), nrm, par.semiancho_perfil, par.semilargo_perfil)

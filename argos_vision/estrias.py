@@ -37,6 +37,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from .perspectiva import ancho_proyectivo
+
 
 @dataclass
 class ParametrosEstrias:
@@ -60,6 +62,13 @@ class ParametrosEstrias:
     # zona del texto de la cámara (fracciones: x0, y0, x1, y1) que se ignora
     zona_texto: tuple = (0.0, 0.76, 0.30, 1.0)
     sigma_valle: float = 1.6
+    # mejoras (29 nov. 2026); con perspectiva=False, max_curva_grados=0, recorte_mapa=False y
+    # ranuras_exactas=False se reproduce el método original
+    perspectiva: bool = False  # ancho con homografía de la recta (perspectiva.py) en vez de la regla afín
+    max_curva_grados: float = 0.0  # >0: descarta estaciones donde las ranuras giran más que esto
+    dist_curva_px: float = 24.0  # a qué distancia, a lo largo del cordón, se compara la dirección
+    recorte_mapa: bool = True  # calcula el mapa de estriado solo alrededor de la boquilla
+    ranuras_exactas: bool = True  # PerfilNet: exige exactamente n_surcos ranuras, como el método clásico
 
 
 @dataclass
@@ -114,7 +123,25 @@ def _tensor(f, s_grad=1.0, s_int=7.0):
 
 
 def mapa_estriado(g, util, par: ParametrosEstrias):
-    """Devuelve (estriado en [0, 1], ángulo de la normal a las ranuras)."""
+    """Devuelve (estriado en [0, 1], ángulo de la normal a las ranuras).
+
+    Con ``par.recorte_mapa`` se calcula solo en un cuadrado alrededor de la boquilla que
+    contiene el anillo de las estaciones, con un margen para los filtros (afuera vale 0).
+    """
+    if par.recorte_mapa:
+        H, W = g.shape
+        cx, cy = par.boquilla[0] * W, par.boquilla[1] * H
+        r = par.radio_max + par.dist_curva_px + 30
+        x0, x1 = max(int(cx - r), 0), min(int(cx + r) + 1, W)
+        y0, y1 = max(int(cy - r), 0), min(int(cy + r) + 1, H)
+        m = np.zeros(g.shape, np.float32)
+        ang = np.zeros(g.shape, np.float32)
+        m[y0:y1, x0:x1], ang[y0:y1, x0:x1] = _mapa(g[y0:y1, x0:x1], util[y0:y1, x0:x1], par)
+        return m, ang
+    return _mapa(g, util, par)
+
+
+def _mapa(g, util, par):
     R = _valles(g, par.sigma_valle)
     if util.any():
         R = R / (np.percentile(R[util], 99) + 1e-6)
@@ -124,6 +151,32 @@ def mapa_estriado(g, util, par: ParametrosEstrias):
     m = coh * np.clip(dens / 0.25, 0, 1)
     m[~util] = 0
     return m, ang
+
+
+def es_recta(m, ang, x, y, par: ParametrosEstrias):
+    """False si, a ``dist_curva_px`` a lo largo del cordón, las ranuras giran más de ``max_curva_grados``.
+
+    Se compara la dirección en la estación con la de dos puntos a cada lado, sobre la
+    tangente. Las direcciones son ejes (sin sentido), así que la diferencia se mide con
+    ángulos dobles. Un lado sin estriado (fuera del cordón o tapado por la boquilla) no
+    cuenta. En una esquina o curva cerrada el otro tramo tiene otra dirección y la
+    estación se descarta: allí un corte recto cruzaría el cordón en diagonal.
+    """
+    if par.max_curva_grados <= 0:
+        return True
+    a = ang[y, x]
+    t = (-np.sin(a), np.cos(a))
+    H, W = m.shape
+    for s in (-1, 1):
+        for f in (0.5, 1.0):
+            xx = int(round(x + s * f * par.dist_curva_px * t[0]))
+            yy = int(round(y + s * f * par.dist_curva_px * t[1]))
+            if not (0 <= xx < W and 0 <= yy < H) or m[yy, xx] < 0.5 * par.umbral_estriado:
+                continue
+            d = 0.5 * abs(np.angle(np.exp(2j * (ang[yy, xx] - a))))
+            if np.degrees(d) > par.max_curva_grados:
+                return False
+    return True
 
 
 def _franja(g, p, nrm, semiancho, semilargo):
@@ -203,6 +256,9 @@ def ancho_de_perfil(perfil, par: ParametrosEstrias):
     p = float(sp.mean())
     if not (par.esp_px[0] <= p <= par.esp_px[1]):
         return None
+    if par.perspectiva:
+        w = ancho_proyectivo(lin, par.paso_mm)
+        return None if w is None else (w, lin, p)
     return par.paso_mm * (lin[-1] - lin[0]) / p, lin, p
 
 
@@ -230,6 +286,8 @@ def medir_fotograma(imagen, par: ParametrosEstrias | None = None) -> ResultadoEs
         return ResultadoEstrias(False, "sin_estrias", escala=esc)
     est = []
     for _, x, y in sorted(zip(r[sel], xs[sel], ys[sel])):
+        if not es_recta(m, ang, x, y, par):
+            continue
         a = ang[y, x]
         nrm = np.array([np.cos(a), np.sin(a)])
         us, s = _franja(g, (x, y), nrm, par.semiancho_perfil, par.semilargo_perfil)

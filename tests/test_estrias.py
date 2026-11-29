@@ -40,3 +40,27 @@ def test_rechaza_fotograma_sin_cordon():
     im = (rng.normal(140, 12, (540, 960, 3))).clip(0, 255).astype(np.uint8)
     r = medir_fotograma(im)
     assert not r.valido
+
+
+def test_ancho_proyectivo_es_exacto_con_perspectiva():
+    from argos_vision.perspectiva import ancho_proyectivo
+    H = lambda X: (9.0 * X + 3) / (0.004 * X + 1)  # mm -> px, homografía de la recta  # noqa: E731
+    xs = H(np.array([-25, -15, -5, 5, 15, 25.0]))
+    assert abs(ancho_proyectivo(xs) - 50.0) < 1e-6
+    afin = 10 * (xs[-1] - xs[0]) / np.mean(np.diff(xs[1:-1]))
+    assert abs(afin - 50.0) > 0.2  # la regla afín sí se equivoca
+
+
+def test_ancho_proyectivo_rechaza_ranuras_irregulares():
+    from argos_vision.perspectiva import ancho_proyectivo
+    assert ancho_proyectivo([0, 12, 20, 33, 39, 52]) is None
+
+
+def test_es_recta_detecta_una_esquina():
+    from argos_vision.estrias import es_recta
+    par = ParametrosEstrias(max_curva_grados=12.0)
+    m = np.ones((200, 200), np.float32)
+    ang = np.zeros((200, 200), np.float32)  # ranuras verticales: normal horizontal
+    assert es_recta(m, ang, 100, 100, par)
+    ang[:90, :] = np.pi / 2  # arriba el cordón gira 90 grados
+    assert not es_recta(m, ang, 100, 100, par)

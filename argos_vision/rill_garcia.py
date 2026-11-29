@@ -38,6 +38,7 @@ import cv2
 import numpy as np
 
 from .estrias import _franjas_utiles, _valles
+from .perspectiva import ancho_proyectivo
 
 
 @dataclass
@@ -59,6 +60,7 @@ class ParametrosRG:
     max_cv_interior: float = 0.2
     malla: int = 8
     max_estaciones: int = 40
+    perspectiva: bool = False  # ancho con homografía de la recta sobre la cadena de saltos
     min_estaciones: int = 4
     tolerancia_rel: float = 0.10
     fraccion_consenso: float = 0.6
@@ -273,7 +275,13 @@ def medir_fotograma(imagen, par: ParametrosRG | None = None) -> ResultadoRG:
         paso = float(interior.mean())
         if not (par.esp_px[0] <= paso <= par.esp_px[1]):
             continue
-        w = par.paso_mm * float(np.sum(saltos)) / paso
+        if par.perspectiva:
+            # posiciones de las 6 líneas a lo largo de la cadena de saltos
+            w = ancho_proyectivo(np.concatenate([[0.0], np.cumsum(saltos)]), par.paso_mm)
+            if w is None:
+                continue
+        else:
+            w = par.paso_mm * float(np.sum(saltos)) / paso
         est.append(dict(p=(p[0] + rx, p[1] + ry), saltos=saltos, esp=paso, W=w,
                         puntos=[(q[0] + rx, q[1] + ry) for q in puntos]))
     if len(est) < par.min_estaciones:

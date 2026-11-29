@@ -291,6 +291,27 @@ Sobre los mismos 83 fotogramas aceptó 24, con 50.7 ± 1.5 mm, y no aceptó ning
 
 La red U-VGG19 del artículo se probó sin reentrenar sobre fotogramas de la BOD2, a escala 1 y 2, y no marca las ranuras: fue entrenada con otra cámara, otra escala y líneas entre capas, no con ranuras en la cara de arriba. Además tiene 39 millones de parámetros, demasiado para una Raspberry Pi. Sus pesos tienen licencia CC BY-NC-SA ([repositorio de los autores](https://github.com/Sutadasuto/3dcp_cv_monitoring_inline)) y no se incluyen aquí.
 
+### 3.10 Mejoras a los métodos de la cámara oblicua (29 de noviembre de 2026)
+
+Se probaron cuatro cambios sobre los 83 fotogramas sueltos del video. Los tiempos son con un solo hilo, en la nube.
+
+| Cambio | Afecta a | Resultado | Queda |
+|---|---|---|---|
+| Mapa de estriado solo alrededor de la boquilla (`recorte_mapa`) | estrías y PerfilNet | estrías pasa de 69 a 35 ms por fotograma y PerfilNet de 59 a 25 ms; las medidas casi no cambian | activado |
+| Exactamente 4 ranuras por perfil en PerfilNet (`ranuras_exactas`) | PerfilNet | las medidas fuera de 45–57 mm bajan de 2 a 0, y la desviación entre fotogramas de 3.9 a 1.6 mm | activado |
+| Descartar curvas y esquinas (`max_curva_grados`) | estrías y PerfilNet | en estos fotogramas cuesta cobertura (de 34 a 24 fotogramas con 12°) sin quitar medidas raras | apagado; `--max-curva 12` para probarlo en el video |
+| Perspectiva exacta (`perspectiva`) | estrías, PerfilNet y Rill-García | corrige en promedio unos +0.3 mm (0.6 %), pero aumenta la dispersión porque los bordes se extrapolan | apagado; `--perspectiva` |
+
+**Exactamente 4 ranuras.** Antes, PerfilNet aceptaba perfiles con 4 o más ranuras. Cuando el corte cruzaba la pared de capas apiladas o una vuelta con cordones vecinos, tomaba más líneas y el ancho salía inflado (hasta 71 mm). La boquilla deja exactamente 4 ranuras, así que un perfil con más líneas no puede ser un solo cordón. El comportamiento anterior se recupera con `--ranuras-flexibles`.
+
+**Perspectiva exacta.** La regla $W = 10\ \mathrm{mm} \cdot d_{\mathrm{bordes}} / p$ supone que, a lo largo del corte, las ranuras están igualmente espaciadas en la imagen. La cara superior es un plano y el corte es una recta, así que la relación exacta entre la posición $u$ en el corte (px) y la posición $X$ sobre el cordón (mm) es una homografía de la recta:
+
+$$
+X = \frac{a u + b}{c u + 1}
+$$
+
+Tiene 3 incógnitas, y las 4 ranuras, en $X = 0, 10, 20, 30$ mm, dan 4 ecuaciones; la que sobra sirve de control. Por el teorema de Tales, rectas paralelas equidistantes cortan cualquier transversal en segmentos iguales, así que esta asignación vale aunque el corte no sea perpendicular. El ancho es la diferencia de $X$ entre los dos bordes (`argos_vision/perspectiva.py`). Con estos fotogramas la corrección es menor que el ruido de la posición de las líneas, por eso queda apagada hasta tener imágenes más nítidas o medidas con metro que digan si ese 0.6 % es real.
+
 ## 4. El algoritmo de Kazemian et al. (2019)
 
 En el artículo, una cámara Logitech de 720p va sujeta al extrusor, mirando de frente la cara superior de la capa a 40 cm, y una Raspberry Pi 3 procesa el video con OpenCV ([Kazemian et al., 2019](https://doi.org/10.1016/j.autcon.2019.01.022), §2). La tabla resume el algoritmo de su §3, dónde está en el código y qué valores publica el artículo.

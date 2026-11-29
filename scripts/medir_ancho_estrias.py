@@ -62,10 +62,18 @@ def main():
     ap.add_argument("--objetivo-mm", type=float, default=50.0)
     ap.add_argument("--csv")
     ap.add_argument("--video-salida")
+    ap.add_argument("--perspectiva", action="store_true",
+                    help="ancho con homografía de la recta en vez de la regla afín (README §3.10)")
+    ap.add_argument("--max-curva", type=float, default=0.0,
+                    help="descarta estaciones donde las ranuras giran más de estos grados (0: no)")
+    ap.add_argument("--sin-recorte", action="store_true", help="calcula el mapa de estriado en toda la imagen")
+    ap.add_argument("--ranuras-flexibles", action="store_true",
+                    help="acepta perfiles con 4 o más ranuras (comportamiento anterior)")
     a = ap.parse_args()
 
     bx, by = (float(v) for v in a.boquilla.split(","))
-    par = ParametrosEstrias(paso_mm=a.paso_mm, n_surcos=a.surcos, boquilla=(bx, by))
+    par = ParametrosEstrias(paso_mm=a.paso_mm, n_surcos=a.surcos, boquilla=(bx, by),
+                            perspectiva=a.perspectiva, max_curva_grados=a.max_curva, recorte_mapa=not a.sin_recorte)
     filas, anchos, escritor = [], [], None
     for n, t, im in fotogramas(a.fuente, a.cada, a.desde, a.max_fotogramas):
         if im is None:
