@@ -22,7 +22,18 @@ from argos_vision.estrias import ParametrosEstrias
 from argos_vision.ia_perfil import PerfilNet, medir_fotograma
 
 
-def dibujar(imagen, res, par):
+def _texto(v, txt, org, escala, color, grosor=2):
+    """Texto con contorno negro, legible sobre el cemento claro."""
+    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, (0, 0, 0), grosor + 3, cv2.LINE_AA)
+    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, color, grosor, cv2.LINE_AA)
+
+
+def dibujar(imagen, res, par, clasico=None, n=None, t=None, discrepancia_mm=2.0):
+    """Fotograma anotado: cortes medidos sobre el cordón y, arriba, el ancho estimado.
+
+    Con ``clasico`` (resultado de estrías) añade una segunda línea con esa medida y la
+    diferencia; se pinta en naranja si difieren más de ``discrepancia_mm``.
+    """
     h0, w0 = imagen.shape[:2]
     v = cv2.resize(imagen, (round(w0 * res.escala), round(h0 * res.escala)), interpolation=cv2.INTER_AREA)
     W = v.shape[1]
@@ -32,10 +43,30 @@ def dibujar(imagen, res, par):
         cv2.line(v, P(e.lineas[0]), P(e.lineas[-1]), (0, 255, 0), 2)
         for j, u in enumerate(e.lineas):
             cv2.circle(v, P(u), 3, (255, 0, 255) if j in (0, len(e.lineas) - 1) else (0, 0, 255), -1)
-    txt = (f"IA: W = {res.ancho_mm:.1f} mm (+-{res.desviacion_mm:.1f}, {len(res.estaciones)} est.)"
-           if res.valido else f"IA: rechazado ({res.motivo})")
-    cv2.rectangle(v, (0, 0), (W, 36), (0, 0, 0), -1)
-    cv2.putText(v, txt, (8, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255) if res.valido else (0, 0, 255), 2)
+    if res.valido and res.estaciones:
+        # el ancho también junto al cordón, al lado del primer corte
+        e = res.estaciones[0]
+        x, y = e.punto
+        fin = (x + e.lineas[-1] * e.normal[0], y + e.lineas[-1] * e.normal[1])
+        _texto(v, f"{res.ancho_mm:.1f} mm", (int(fin[0]) + 8, int(fin[1]) + 6), 0.7, (0, 255, 255))
+    alto = 64 if clasico is not None else 36
+    cv2.rectangle(v, (0, 0), (W, alto), (0, 0, 0), -1)
+    cab = "" if n is None else f"f{n}" + ("" if t is None else f" ({t:.1f} s)") + "  "
+    txt = (f"{cab}Ancho estimado (IA): {res.ancho_mm:.1f} mm  (+-{res.desviacion_mm:.1f}, {len(res.estaciones)} est.)"
+           if res.valido else f"{cab}IA: rechazado ({res.motivo})")
+    cv2.putText(v, txt, (8, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255) if res.valido else (0, 0, 255), 2,
+                cv2.LINE_AA)
+    if clasico is not None:
+        if clasico.valido:
+            txt2, col = f"Estrias: {clasico.ancho_mm:.1f} mm", (255, 255, 255)
+            if res.valido:
+                d = res.ancho_mm - clasico.ancho_mm
+                txt2 += f"   diferencia IA - estrias: {d:+.1f} mm"
+                if abs(d) > discrepancia_mm:
+                    col = (0, 165, 255)
+        else:
+            txt2, col = f"Estrias: rechazado ({clasico.motivo})", (160, 160, 160)
+        cv2.putText(v, txt2, (8, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.7, col, 2, cv2.LINE_AA)
     return v
 
 
@@ -64,6 +95,7 @@ def main():
         t_ia.append(time.perf_counter() - t0)
         fila = dict(fotograma=n, ia_valido=int(r.valido), ia_motivo=r.motivo,
                     ia_ancho_mm=f"{r.ancho_mm:.2f}" if r.valido else "")
+        c = None
         if a.comparar:
             t0 = time.perf_counter()
             c = estrias.medir_fotograma(im, par_clasico)
@@ -74,7 +106,7 @@ def main():
               + (f"   clásico " + (f"{c.ancho_mm:6.1f} mm" if c.valido else "rechazado") if a.comparar else ""),
               flush=True)
         if a.video_salida:
-            v = dibujar(im, r, par)
+            v = dibujar(im, r, par, clasico=c, n=n, t=t)
             if escritor is None:
                 escritor = cv2.VideoWriter(a.video_salida, cv2.VideoWriter_fourcc(*"mp4v"), 10, (v.shape[1], v.shape[0]))
             escritor.write(v)
