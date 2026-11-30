@@ -64,8 +64,6 @@ def main():
     ap.add_argument("--video-salida")
     ap.add_argument("--perspectiva", action="store_true",
                     help="ancho con homografía de la recta en vez de la regla afín (README §3.10)")
-    ap.add_argument("--ranuras-flexibles", action="store_true",
-                    help="acepta perfiles con 4 o más ranuras (comportamiento anterior)")
     a = ap.parse_args()
 
     bx, by = (float(v) for v in a.boquilla.split(","))
