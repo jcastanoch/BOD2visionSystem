@@ -22,7 +22,18 @@ from argos_vision.estrias import ParametrosEstrias
 from argos_vision.ia_perfil import PerfilNet, medir_fotograma
 
 
-def dibujar(imagen, res, par):
+def _texto(v, txt, org, escala, color, grosor=2):
+    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, (0, 0, 0), grosor + 3)
+    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, color, grosor)
+
+
+def dibujar(imagen, res, par, n=None, estimado=None, clasico=None):
+    """Fotograma anotado a la resolución de trabajo.
+
+    Barra superior, línea 1: ancho estimado (mediana de las últimas medidas válidas), que es
+    el valor que usaría el control. Línea 2: la medida de este fotograma con la IA y, si se
+    pasa ``clasico``, la del método de las estrías. Sobre el cordón: estaciones y ancho.
+    """
     h0, w0 = imagen.shape[:2]
     v = cv2.resize(imagen, (round(w0 * res.escala), round(h0 * res.escala)), interpolation=cv2.INTER_AREA)
     W = v.shape[1]
@@ -32,11 +43,42 @@ def dibujar(imagen, res, par):
         cv2.line(v, P(e.lineas[0]), P(e.lineas[-1]), (0, 255, 0), 2)
         for j, u in enumerate(e.lineas):
             cv2.circle(v, P(u), 3, (255, 0, 255) if j in (0, len(e.lineas) - 1) else (0, 0, 255), -1)
-    txt = (f"IA: W = {res.ancho_mm:.1f} mm (+-{res.desviacion_mm:.1f}, {len(res.estaciones)} est.)"
-           if res.valido else f"IA: rechazado ({res.motivo})")
-    cv2.rectangle(v, (0, 0), (W, 36), (0, 0, 0), -1)
-    cv2.putText(v, txt, (8, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255) if res.valido else (0, 0, 255), 2)
+    if res.valido and res.estaciones:  # el ancho junto al cordón, al lado de la estación más cercana
+        e = res.estaciones[0]
+        x, y = e.punto
+        fin = (x + e.lineas[-1] * e.normal[0], y + e.lineas[-1] * e.normal[1])
+        org = (int(min(max(fin[0] + 10, 5), W - 130)), int(min(max(fin[1] + 10, 100), v.shape[0] - 10)))
+        _texto(v, f"{res.ancho_mm:.1f} mm", org, 0.8, (0, 255, 0))
+    cv2.rectangle(v, (0, 0), (W, 72), (0, 0, 0), -1)
+    pre = f"Fotograma {n}   " if n is not None else ""
+    if estimado is not None:
+        l1, c1 = f"{pre}Ancho estimado: {estimado:.1f} mm", (255, 255, 255)
+    else:
+        l1, c1 = f"{pre}Ancho estimado: sin datos", (160, 160, 160)
+    cv2.putText(v, l1, (8, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.85, c1, 2)
+    l2 = (f"IA: {res.ancho_mm:.1f} mm (+-{res.desviacion_mm:.1f}, {len(res.estaciones)} est.)"
+          if res.valido else f"IA: rechazado ({res.motivo})")
+    cv2.putText(v, l2, (8, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255) if res.valido else (0, 0, 255), 2)
+    if clasico is not None:
+        l3 = (f"Estrias: {clasico.ancho_mm:.1f} mm" if clasico.valido else "Estrias: rechazado")
+        cv2.putText(v, l3, (W // 2 + 40, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.65,
+                    (255, 200, 0) if clasico.valido else (0, 0, 255), 2)
     return v
+
+
+class Estimador:
+    """Ancho estimado = mediana de las últimas ``n`` medidas válidas, siempre que la más
+    antigua no tenga más de ``max_edad`` fotogramas procesados (si no, "sin datos")."""
+
+    def __init__(self, n=10, max_edad=60):
+        self.n, self.max_edad, self.k, self.hist = n, max_edad, 0, []
+
+    def agregar(self, ancho):
+        self.k += 1
+        if ancho is not None:
+            self.hist.append((self.k, ancho))
+        self.hist = [(k, w) for k, w in self.hist[-self.n:] if self.k - k <= self.max_edad]
+        return float(np.median([w for _, w in self.hist])) if self.hist else None
 
 
 def main():
@@ -49,21 +91,26 @@ def main():
     ap.add_argument("--ancho-trabajo", type=int, default=960, help="ancho al que se reduce el fotograma")
     ap.add_argument("--comparar", action="store_true", help="medir también con el método clásico")
     ap.add_argument("--csv")
-    ap.add_argument("--video-salida")
+    ap.add_argument("--video-salida", help="video anotado: ancho estimado, medida de la IA (y de estrías con --comparar)")
+    ap.add_argument("--ventana", type=int, default=10, help="medidas válidas que promedia el ancho estimado (mediana)")
     a = ap.parse_args()
 
     red = PerfilNet.cargar(a.modelo)
     par = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo, franja_curva=True)
     par_clasico = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo)
     filas, t_ia, t_cl, escritor = [], [], [], None
+    estimador = Estimador(a.ventana)
     for n, t, im in fotogramas(a.fuente, a.cada, a.desde, a.max_fotogramas):
         if im is None:
             continue
         t0 = time.perf_counter()
         r = medir_fotograma(im, red, par)
         t_ia.append(time.perf_counter() - t0)
+        est = estimador.agregar(r.ancho_mm if r.valido else None)
         fila = dict(fotograma=n, ia_valido=int(r.valido), ia_motivo=r.motivo,
-                    ia_ancho_mm=f"{r.ancho_mm:.2f}" if r.valido else "")
+                    ia_ancho_mm=f"{r.ancho_mm:.2f}" if r.valido else "",
+                    ancho_estimado_mm=f"{est:.2f}" if est is not None else "")
+        c = None
         if a.comparar:
             t0 = time.perf_counter()
             c = estrias.medir_fotograma(im, par_clasico)
@@ -74,7 +121,7 @@ def main():
               + (f"   clásico " + (f"{c.ancho_mm:6.1f} mm" if c.valido else "rechazado") if a.comparar else ""),
               flush=True)
         if a.video_salida:
-            v = dibujar(im, r, par)
+            v = dibujar(im, r, par, n, est, c)
             if escritor is None:
                 escritor = cv2.VideoWriter(a.video_salida, cv2.VideoWriter_fourcc(*"mp4v"), 10, (v.shape[1], v.shape[0]))
             escritor.write(v)
