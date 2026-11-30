@@ -52,16 +52,11 @@ def main():
     ap.add_argument("--video-salida")
     ap.add_argument("--perspectiva", action="store_true",
                     help="ancho con homografía de la recta en vez de la regla afín (README §3.10)")
-    ap.add_argument("--max-curva", type=float, default=0.0,
-                    help="descarta estaciones donde las ranuras giran más de estos grados (0: no)")
-    ap.add_argument("--sin-recorte", action="store_true", help="calcula el mapa de estriado en toda la imagen")
-    ap.add_argument("--ranuras-flexibles", action="store_true",
-                    help="acepta perfiles con 4 o más ranuras (comportamiento anterior)")
     a = ap.parse_args()
 
     red = PerfilNet.cargar(a.modelo)
-    par = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo, perspectiva=a.perspectiva, max_curva_grados=a.max_curva, recorte_mapa=not a.sin_recorte,
-                            ranuras_exactas=not a.ranuras_flexibles)
+    par = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo, franja_curva=True, perspectiva=a.perspectiva)
+    par_clasico = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo, perspectiva=a.perspectiva)
     filas, t_ia, t_cl, escritor = [], [], [], None
     for n, t, im in fotogramas(a.fuente, a.cada, a.desde, a.max_fotogramas):
         if im is None:
@@ -73,7 +68,7 @@ def main():
                     ia_ancho_mm=f"{r.ancho_mm:.2f}" if r.valido else "")
         if a.comparar:
             t0 = time.perf_counter()
-            c = estrias.medir_fotograma(im, par)
+            c = estrias.medir_fotograma(im, par_clasico)
             t_cl.append(time.perf_counter() - t0)
             fila.update(clasico_valido=int(c.valido), clasico_ancho_mm=f"{c.ancho_mm:.2f}" if c.valido else "")
         filas.append(fila)

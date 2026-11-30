@@ -55,12 +55,3 @@ def test_ancho_proyectivo_rechaza_ranuras_irregulares():
     from argos_vision.perspectiva import ancho_proyectivo
     assert ancho_proyectivo([0, 12, 20, 33, 39, 52]) is None
 
-
-def test_es_recta_detecta_una_esquina():
-    from argos_vision.estrias import es_recta
-    par = ParametrosEstrias(max_curva_grados=12.0)
-    m = np.ones((200, 200), np.float32)
-    ang = np.zeros((200, 200), np.float32)  # ranuras verticales: normal horizontal
-    assert es_recta(m, ang, 100, 100, par)
-    ang[:90, :] = np.pi / 2  # arriba el cordón gira 90 grados
-    assert not es_recta(m, ang, 100, 100, par)

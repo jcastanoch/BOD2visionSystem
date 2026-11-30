@@ -266,6 +266,31 @@ Las dos redes miden en casi el doble de fotogramas que el método de las estría
 
 **Pendiente.** Hay que comprobarla con anchos medidos con metro, incluidos cordones más anchos y más angostos que el nominal. También falta etiquetar a mano bordes en curvas, para que la red deje de heredar los límites de su maestro, y descartar estaciones en las curvas comparando la dirección de estaciones vecinas.
 
+#### Mejoras en la parte común: curvas, ranuras de más y velocidad
+
+La elección de estaciones pasó a una función compartida, `estaciones_candidatas` en `argos_vision/estrias.py`, así que las mejoras sirven tanto al método de las estrías como a PerfilNet. Cada una se puede desactivar en `ParametrosEstrias` para volver al comportamiento original.
+
+1. **Recorte** (`recorte=True`). El mapa de estriado, que es la parte cara, se calcula solo en un recorte alrededor de la boquilla y no en toda la imagen.
+2. **Curvas y esquinas** (`max_dif_direccion=12`). Una estación se descarta si su dirección difiere más de 12° de la media de sus vecinas a menos de 30 px.
+3. **Franja curva** (`franja_curva`, `max_giro=15`). La franja que se promedia sigue la tangente local del cordón paso a paso, y cada punto se corta con su propia normal. Si la dirección gira más de 15° dentro de la franja, la estación se descarta. Está activada para PerfilNet. En el método clásico le quitaba cobertura sin mejorar la exactitud, así que ahí queda desactivada.
+4. **Exactamente 4 ranuras en PerfilNet** (`max_ranuras="n_surcos"`). Fue el cambio decisivo. La mayoría de las medidas atípicas que quedaban venían de estaciones sobre la pared lateral de capas apiladas, donde las líneas entre capas parecen ranuras. El método clásico ya exigía exactamente 4, porque es lo que deja la boquilla.
+
+Resultados con los mismos conjuntos que la tabla anterior. Video: 988 fotogramas desde el 19 755.
+
+| | Estrías antes | Estrías ahora | A: U-Net | B antes | **B ahora** |
+|---|---|---|---|---|---|
+| Con medida, 83 fotogramas | 22 (27 %) | 22 (27 %) | 32 (39 %) | 33 (40 %) | **38 (46 %)** |
+| Con medida, video | 150 (15 %) | 148 (15 %) | 266 (27 %) | 261 (26 %) | **260 (26 %)** |
+| p5–p95, video | 49.4–53.7 | 49.6–53.9 | 48.7–60.8 | 49.1–63.6 | **48.8–53.1** |
+| Fuera de 45–57 mm, video | 1.3 % | 1.4 % | 20.7 % | 13.0 % | **0.8 %** |
+| \|B − estrías\| mediana (p90), video | — | — | 1.55 (8.9) | 0.56 (2.5) | **0.45 (1.6)** |
+| Salto entre fotogramas seguidos, mediana (p90) | 0.41 (1.2) | 0.40 (1.3) | 0.61 (5.4) | 0.76 (4.1) | **0.48 (1.4)** |
+| Tiempo por fotograma, 1 hilo | 72 ms | 36 ms | 65 ms | 65 ms | **38 ms** |
+| Memoria pico de Python/NumPy | 29 MB | 13 MB | — | 29 MB | **13 MB** |
+
+Con esto, PerfilNet mide en 1.7 veces más fotogramas que el método de las estrías en el video, y 1.7 veces más también en los 83 fotogramas, con la misma dispersión y la misma estabilidad entre fotogramas. Además tarda la mitad que antes.
+
+**Advertencia.** Los umbrales (4 ranuras, 12° y 15°) se eligieron mirando el mismo conjunto de video con el que se evalúa. Los de 12° y 15° casi no cambian el resultado. El de 4 ranuras es una restricción física de la boquilla. Aun así, conviene confirmarlos con otro video y, sobre todo, con anchos medidos con metro.
 
 ### 3.9 Medir con la cámara oblicua: líneas y distancias (adaptación de Rill-García et al., 2022)
 
@@ -291,26 +316,15 @@ Sobre los mismos 83 fotogramas aceptó 24, con 50.7 ± 1.5 mm, y no aceptó ning
 
 La red U-VGG19 del artículo se probó sin reentrenar sobre fotogramas de la BOD2, a escala 1 y 2, y no marca las ranuras: fue entrenada con otra cámara, otra escala y líneas entre capas, no con ranuras en la cara de arriba. Además tiene 39 millones de parámetros, demasiado para una Raspberry Pi. Sus pesos tienen licencia CC BY-NC-SA ([repositorio de los autores](https://github.com/Sutadasuto/3dcp_cv_monitoring_inline)) y no se incluyen aquí.
 
-### 3.10 Mejoras a los métodos de la cámara oblicua (29 de noviembre de 2026)
+### 3.10 Perspectiva exacta (opcional, `--perspectiva`)
 
-Se probaron cuatro cambios sobre los 83 fotogramas sueltos del video. Los tiempos son con un solo hilo, en la nube.
-
-| Cambio | Afecta a | Resultado | Queda |
-|---|---|---|---|
-| Mapa de estriado solo alrededor de la boquilla (`recorte_mapa`) | estrías y PerfilNet | estrías pasa de 69 a 35 ms por fotograma y PerfilNet de 59 a 25 ms; las medidas casi no cambian | activado |
-| Exactamente 4 ranuras por perfil en PerfilNet (`ranuras_exactas`) | PerfilNet | las medidas fuera de 45–57 mm bajan de 2 a 0, y la desviación entre fotogramas de 3.9 a 1.6 mm | activado |
-| Descartar curvas y esquinas (`max_curva_grados`) | estrías y PerfilNet | en estos fotogramas cuesta cobertura (de 34 a 24 fotogramas con 12°) sin quitar medidas raras | apagado; `--max-curva 12` para probarlo en el video |
-| Perspectiva exacta (`perspectiva`) | estrías, PerfilNet y Rill-García | corrige en promedio unos +0.3 mm (0.6 %), pero aumenta la dispersión porque los bordes se extrapolan | apagado; `--perspectiva` |
-
-**Exactamente 4 ranuras.** Antes, PerfilNet aceptaba perfiles con 4 o más ranuras. Cuando el corte cruzaba la pared de capas apiladas o una vuelta con cordones vecinos, tomaba más líneas y el ancho salía inflado (hasta 71 mm). La boquilla deja exactamente 4 ranuras, así que un perfil con más líneas no puede ser un solo cordón. El comportamiento anterior se recupera con `--ranuras-flexibles`.
-
-**Perspectiva exacta.** La regla $W = 10\ \mathrm{mm} \cdot d_{\mathrm{bordes}} / p$ supone que, a lo largo del corte, las ranuras están igualmente espaciadas en la imagen. La cara superior es un plano y el corte es una recta, así que la relación exacta entre la posición $u$ en el corte (px) y la posición $X$ sobre el cordón (mm) es una homografía de la recta:
+La regla $W = 10\ \mathrm{mm} \cdot d_{\mathrm{bordes}} / p$ supone que, a lo largo del corte, las ranuras están igualmente espaciadas en la imagen. La cara superior es un plano y el corte es una recta, así que la relación exacta entre la posición $u$ en el corte (px) y la posición $X$ sobre el cordón (mm) es una homografía de la recta:
 
 $$
 X = \frac{a u + b}{c u + 1}
 $$
 
-Tiene 3 incógnitas, y las 4 ranuras, en $X = 0, 10, 20, 30$ mm, dan 4 ecuaciones; la que sobra sirve de control. Por el teorema de Tales, rectas paralelas equidistantes cortan cualquier transversal en segmentos iguales, así que esta asignación vale aunque el corte no sea perpendicular. El ancho es la diferencia de $X$ entre los dos bordes (`argos_vision/perspectiva.py`). Con estos fotogramas la corrección es menor que el ruido de la posición de las líneas, por eso queda apagada hasta tener imágenes más nítidas o medidas con metro que digan si ese 0.6 % es real.
+Tiene 3 incógnitas, y las 4 ranuras, en $X = 0, 10, 20, 30$ mm, dan 4 ecuaciones; la que sobra sirve de control. Por el teorema de Tales, rectas paralelas equidistantes cortan cualquier transversal en segmentos iguales, así que esta asignación vale aunque el corte no sea perpendicular. El ancho es la diferencia de $X$ entre los dos bordes (`argos_vision/perspectiva.py`). En los 83 fotogramas cambia el ancho en unos +0.3 mm (0.6 %), menos que el ruido de la posición de las líneas, y aumenta la dispersión porque los bordes se extrapolan fuera de las ranuras. Por eso queda apagada hasta tener imágenes más nítidas o medidas con metro que digan si ese 0.6 % es real. Está disponible en `scripts/medir_ancho_estrias.py`, `scripts/medir_ancho_ia.py` y `scripts/medir_ancho_rill_garcia.py`.
 
 ## 4. El algoritmo de Kazemian et al. (2019)
 
