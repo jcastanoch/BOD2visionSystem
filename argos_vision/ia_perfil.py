@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .estrias import ParametrosEstrias, _franja, _franjas_utiles, _suave, mapa_estriado
+from .estrias import ParametrosEstrias, _suave, estaciones_candidatas
 
 CAPAS = [  # (entrada, salida, núcleo, dilatación, relu)
     (1, 16, 7, 1, True),
@@ -226,7 +226,7 @@ def _picos(m, umbral, sep=3):
     return out
 
 
-def decodificar(prob, par: ParametrosEstrias, umbral=0.5, min_ranuras=3):
+def decodificar(prob, par: ParametrosEstrias, umbral=0.5, min_ranuras=3, max_ranuras=None):
     """De los mapas (3, L) a (ancho_mm, líneas, paso_px, confianza) o None.
 
     Toma la ranura más fuerte cerca del centro, el grupo de ranuras regulares que la
@@ -236,6 +236,8 @@ def decodificar(prob, par: ParametrosEstrias, umbral=0.5, min_ranuras=3):
     ranuras = _picos(prob[1], umbral)
     bordes = _picos(prob[0], umbral)
     if len(ranuras) < min_ranuras or len(bordes) < 2:
+        return None
+    if max_ranuras is not None and len(ranuras) > max_ranuras:  # p. ej. pared de capas apiladas
         return None
     sp = np.diff(ranuras)
     if sp.std() / sp.mean() > 0.2:
@@ -276,45 +278,26 @@ class ResultadoIA:
 
 
 def medir_fotograma(imagen, red: PerfilNet, par: ParametrosEstrias | None = None,
-                    max_estaciones=40, umbral=0.6, min_ranuras=4) -> ResultadoIA:
-    """Mismas estaciones que el método clásico; la red lee los perfiles, todos de una vez."""
-    par = par or ParametrosEstrias()
-    h0, w0 = imagen.shape[:2]
-    esc = par.ancho_trabajo / w0 if par.ancho_trabajo else 1.0
-    if esc != 1.0:
-        imagen = cv2.resize(imagen, (round(w0 * esc), round(h0 * esc)), interpolation=cv2.INTER_AREA)
-    g = imagen if imagen.ndim == 2 else cv2.cvtColor(imagen, cv2.COLOR_BGR2GRAY)
-    g = g.astype(np.float32)
-    H, W = g.shape
-    util = _franjas_utiles(g)
-    x0, y0, x1, y1 = par.zona_texto
-    util[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)] = False
-    if not util.any():
-        return ResultadoIA(False, "sin_imagen", escala=esc)
-    m, ang = mapa_estriado(g, util, par)
-    cx, cy = par.boquilla[0] * W, par.boquilla[1] * H
-    ys, xs = np.mgrid[0:H:par.malla_px, 0:W:par.malla_px]
-    r = np.hypot(xs - cx, ys - cy)
-    sel = (r > par.radio_min) & (r < par.radio_max) & (m[ys, xs] > par.umbral_estriado)
-    if not sel.any():
-        return ResultadoIA(False, "sin_estrias", escala=esc)
-    puntos, perfiles, normales, origen = [], [], [], []
-    for _, x, y in sorted(zip(r[sel], xs[sel], ys[sel]))[:max_estaciones]:
-        a = ang[y, x]
-        nrm = np.array([np.cos(a), np.sin(a)])
-        us, s = _franja(g, (x, y), nrm, par.semiancho_perfil, par.semilargo_perfil)
-        if np.isnan(s).any():
-            continue
-        puntos.append((int(x), int(y)))
-        perfiles.append(s.mean(0))
-        normales.append(nrm)
-        origen.append(us[0])
-    if not perfiles:
-        return ResultadoIA(False, "sin_estrias", escala=esc)
+                    max_estaciones=40, umbral=0.6, min_ranuras=4, max_ranuras="n_surcos") -> ResultadoIA:
+    """Mismas estaciones que el método clásico; la red lee los perfiles, todos de una vez.
+
+    ``max_ranuras="n_surcos"`` exige como máximo las ranuras que deja la boquilla: así se
+    descartan las paredes de capas apiladas, cuyas líneas de capa parecen ranuras.
+    """
+    par = par or ParametrosEstrias(franja_curva=True)
+    if max_ranuras == "n_surcos":
+        max_ranuras = par.n_surcos
+    motivo, esc, g, cands = estaciones_candidatas(imagen, par, max_estaciones)
+    if motivo:
+        return ResultadoIA(False, motivo, escala=esc)
+    puntos = [c[0] for c in cands]
+    normales = [c[1] for c in cands]
+    origen = [c[2][0] for c in cands]
+    perfiles = [c[3].mean(0) for c in cands]
     prob = red.predecir(np.array(perfiles))
     est = []
     for k in range(len(perfiles)):
-        res = decodificar(prob[k], par, umbral, min_ranuras)
+        res = decodificar(prob[k], par, umbral, min_ranuras, max_ranuras)
         if res is None:
             continue
         w_mm, lin, p, conf = res

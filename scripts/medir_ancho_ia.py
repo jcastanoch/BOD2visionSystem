@@ -53,7 +53,8 @@ def main():
     a = ap.parse_args()
 
     red = PerfilNet.cargar(a.modelo)
-    par = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo)
+    par = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo, franja_curva=True)
+    par_clasico = ParametrosEstrias(ancho_trabajo=a.ancho_trabajo)
     filas, t_ia, t_cl, escritor = [], [], [], None
     for n, t, im in fotogramas(a.fuente, a.cada, a.desde, a.max_fotogramas):
         if im is None:
@@ -65,7 +66,7 @@ def main():
                     ia_ancho_mm=f"{r.ancho_mm:.2f}" if r.valido else "")
         if a.comparar:
             t0 = time.perf_counter()
-            c = estrias.medir_fotograma(im, par)
+            c = estrias.medir_fotograma(im, par_clasico)
             t_cl.append(time.perf_counter() - t0)
             fila.update(clasico_valido=int(c.valido), clasico_ancho_mm=f"{c.ancho_mm:.2f}" if c.valido else "")
         filas.append(fila)

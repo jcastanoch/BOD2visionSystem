@@ -32,6 +32,7 @@ Cadena por fotograma:
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import cv2
@@ -60,6 +61,17 @@ class ParametrosEstrias:
     # zona del texto de la cámara (fracciones: x0, y0, x1, y1) que se ignora
     zona_texto: tuple = (0.0, 0.76, 0.30, 1.0)
     sigma_valle: float = 1.6
+    # --- mejoras (pónganse en False / None para el comportamiento original)
+    # calcular el mapa de estriado solo en un recorte alrededor de la boquilla
+    recorte: bool = True
+    # descartar estaciones cuya dirección difiere de la de sus vecinas más que esto (grados)
+    max_dif_direccion: float | None = 12.0
+    radio_vecinas: float = 30.0
+    # descartar estaciones donde la dirección gira más que esto a lo largo de la franja (grados)
+    max_giro: float | None = 15.0
+    # promediar la franja siguiendo la curva del cordón en vez de una recta
+    # (mejora a PerfilNet; al método clásico le quita cobertura, así que por defecto no)
+    franja_curva: bool = False
 
 
 @dataclass
@@ -206,9 +218,58 @@ def ancho_de_perfil(perfil, par: ParametrosEstrias):
     return par.paso_mm * (lin[-1] - lin[0]) / p, lin, p
 
 
-# ------------------------------------------------------------------ medición
-def medir_fotograma(imagen, par: ParametrosEstrias | None = None) -> ResultadoEstrias:
-    par = par or ParametrosEstrias()
+def _franja_curva(g, p, ang, origen, semiancho, semilargo):
+    """Como ``_franja``, pero la línea central sigue la tangente local del cordón paso a paso
+    y en cada punto se corta con su propia normal: en una curva el promedio no mezcla
+    secciones oblicuas. ``ang`` es el mapa de ángulos de la normal; ``origen`` su esquina."""
+    H, W = ang.shape
+    ox, oy = origen
+
+    def normal_en(x, y):
+        i = min(max(int(round(y - oy)), 0), H - 1)
+        j = min(max(int(round(x - ox)), 0), W - 1)
+        a = float(ang[i, j])
+        return math.cos(a), math.sin(a)
+
+    n0 = normal_en(*p)
+    centros, normales = [(float(p[0]), float(p[1]))], [n0]
+    for lado in (1, -1):
+        x, y = float(p[0]), float(p[1])
+        nx, ny = n0
+        for _ in range(semilargo):
+            x, y = x - ny * lado, y + nx * lado  # un px a lo largo de la tangente
+            mx, my = normal_en(x, y)
+            if mx * nx + my * ny < 0:  # mantener el sentido
+                mx, my = -mx, -my
+            nx, ny = mx, my
+            if lado > 0:
+                centros.append((x, y)); normales.append((nx, ny))
+            else:
+                centros.insert(0, (x, y)); normales.insert(0, (nx, ny))
+    C = np.array(centros)[:, None, :]
+    N = np.array(normales)[:, None, :]
+    us = np.arange(-semiancho, semiancho + 1)
+    P = C + us[None, :, None] * N
+    s = cv2.remap(g, P[..., 0].astype(np.float32), P[..., 1].astype(np.float32), cv2.INTER_LINEAR,
+                  borderMode=cv2.BORDER_CONSTANT, borderValue=np.nan)
+    giro = float(np.degrees(np.arccos(np.clip(abs(N[0, 0] @ N[-1, 0]), 0, 1))))
+    return us, s, giro
+
+
+def _dif_angular(a, b):
+    """Diferencia entre direcciones sin sentido (módulo 180°), en grados."""
+    d = np.abs((np.asarray(a) - np.asarray(b) + np.pi / 2) % np.pi - np.pi / 2)
+    return np.degrees(d)
+
+
+def estaciones_candidatas(imagen, par: ParametrosEstrias, max_estaciones=None):
+    """Parte común a estrías y a PerfilNet: reduce la imagen, calcula el mapa de estriado
+    (solo en un recorte alrededor de la boquilla si ``par.recorte``), elige las estaciones
+    del anillo y descarta las de curvas y esquinas.
+
+    Devuelve (motivo, escala, gris, lista de (punto, normal, us, franja 2D)), ordenadas
+    de la más cercana a la boquilla a la más lejana; ``motivo`` es "" si hay estaciones.
+    """
     h0, w0 = imagen.shape[:2]
     esc = par.ancho_trabajo / w0 if par.ancho_trabajo else 1.0
     if esc != 1.0:
@@ -220,21 +281,65 @@ def medir_fotograma(imagen, par: ParametrosEstrias | None = None) -> ResultadoEs
     x0, y0, x1, y1 = par.zona_texto
     util[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)] = False
     if not util.any():
-        return ResultadoEstrias(False, "sin_imagen", escala=esc)
-    m, ang = mapa_estriado(g, util, par)
+        return "sin_imagen", esc, g, []
     cx, cy = par.boquilla[0] * W, par.boquilla[1] * H
+    if par.recorte:
+        marg = par.radio_max + par.semiancho_perfil + 24
+        rx0, ry0 = int(max(cx - marg, 0)), int(max(cy - marg, 0))
+        rx1, ry1 = int(min(cx + marg, W)), int(min(cy + marg, H))
+    else:
+        rx0, ry0, rx1, ry1 = 0, 0, W, H
+    if not util[ry0:ry1, rx0:rx1].any():
+        return "sin_imagen", esc, g, []
+    m, ang = mapa_estriado(g[ry0:ry1, rx0:rx1], util[ry0:ry1, rx0:rx1], par)
     ys, xs = np.mgrid[0:H:par.malla_px, 0:W:par.malla_px]
+    dentro = (xs >= rx0) & (xs < rx1) & (ys >= ry0) & (ys < ry1)
     r = np.hypot(xs - cx, ys - cy)
-    sel = (r > par.radio_min) & (r < par.radio_max) & (m[ys, xs] > par.umbral_estriado)
+    sel = dentro & (r > par.radio_min) & (r < par.radio_max)
+    sel[sel] = m[ys[sel] - ry0, xs[sel] - rx0] > par.umbral_estriado
     if not sel.any():
-        return ResultadoEstrias(False, "sin_estrias", escala=esc)
-    est = []
-    for _, x, y in sorted(zip(r[sel], xs[sel], ys[sel])):
-        a = ang[y, x]
+        return "sin_estrias", esc, g, []
+    px, py = xs[sel], ys[sel]
+    angs = ang[py - ry0, px - rx0]
+    rr = r[sel]
+    keep = np.ones(len(px), bool)
+    if par.max_dif_direccion is not None and len(px) > 1:
+        # la dirección media de las vecinas (ángulos dobles para que 0° y 180° sean iguales)
+        d2 = (px[:, None] - px[None, :]) ** 2 + (py[:, None] - py[None, :]) ** 2
+        vec = (d2 > 0) & (d2 <= par.radio_vecinas ** 2)
+        c2, s2 = np.cos(2 * angs), np.sin(2 * angs)
+        for i in range(len(px)):
+            if vec[i].any():
+                media = 0.5 * np.arctan2(s2[vec[i]].sum(), c2[vec[i]].sum())
+                keep[i] = _dif_angular(angs[i], media) <= par.max_dif_direccion
+    out = []
+    for i in np.argsort(rr):
+        if not keep[i]:
+            continue
+        x, y, a = int(px[i]), int(py[i]), angs[i]
         nrm = np.array([np.cos(a), np.sin(a)])
-        us, s = _franja(g, (x, y), nrm, par.semiancho_perfil, par.semilargo_perfil)
+        if par.franja_curva:
+            us, s, giro = _franja_curva(g, (x, y), ang, (rx0, ry0), par.semiancho_perfil, par.semilargo_perfil)
+            if par.max_giro is not None and giro > par.max_giro:
+                continue
+        else:
+            us, s = _franja(g, (x, y), nrm, par.semiancho_perfil, par.semilargo_perfil)
         if np.isnan(s).any():
             continue
+        out.append(((x, y), nrm, us, s))
+        if max_estaciones and len(out) >= max_estaciones:
+            break
+    return ("" if out else "sin_estrias"), esc, g, out
+
+
+# ------------------------------------------------------------------ medición
+def medir_fotograma(imagen, par: ParametrosEstrias | None = None) -> ResultadoEstrias:
+    par = par or ParametrosEstrias()
+    motivo, esc, g, cands = estaciones_candidatas(imagen, par)
+    if motivo:
+        return ResultadoEstrias(False, motivo, escala=esc)
+    est = []
+    for (x, y), nrm, us, s in cands:
         h = s.shape[0] // 2
         a1 = s[:h].mean(0); a1 = a1 - _suave(a1, 8)
         a2 = s[h + 1:].mean(0); a2 = a2 - _suave(a2, 8)

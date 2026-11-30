@@ -266,6 +266,32 @@ Las dos redes miden en casi el doble de fotogramas que el método de las estría
 
 **Pendiente.** Hay que comprobarla con anchos medidos con metro, incluidos cordones más anchos y más angostos que el nominal. También falta etiquetar a mano bordes en curvas, para que la red deje de heredar los límites de su maestro, y descartar estaciones en las curvas comparando la dirección de estaciones vecinas.
 
+#### Mejoras en la parte común: curvas, ranuras de más y velocidad
+
+La elección de estaciones pasó a una función compartida, `estaciones_candidatas` en `argos_vision/estrias.py`, así que las mejoras sirven tanto al método de las estrías como a PerfilNet. Cada una se puede desactivar en `ParametrosEstrias` para volver al comportamiento original.
+
+1. **Recorte** (`recorte=True`). El mapa de estriado, que es la parte cara, se calcula solo en un recorte alrededor de la boquilla y no en toda la imagen.
+2. **Curvas y esquinas** (`max_dif_direccion=12`). Una estación se descarta si su dirección difiere más de 12° de la media de sus vecinas a menos de 30 px.
+3. **Franja curva** (`franja_curva`, `max_giro=15`). La franja que se promedia sigue la tangente local del cordón paso a paso, y cada punto se corta con su propia normal. Si la dirección gira más de 15° dentro de la franja, la estación se descarta. Está activada para PerfilNet. En el método clásico le quitaba cobertura sin mejorar la exactitud, así que ahí queda desactivada.
+4. **Exactamente 4 ranuras en PerfilNet** (`max_ranuras="n_surcos"`). Fue el cambio decisivo. La mayoría de las medidas atípicas que quedaban venían de estaciones sobre la pared lateral de capas apiladas, donde las líneas entre capas parecen ranuras. El método clásico ya exigía exactamente 4, porque es lo que deja la boquilla.
+
+Resultados con los mismos conjuntos que la tabla anterior. Video: 988 fotogramas desde el 19 755.
+
+| | Estrías antes | Estrías ahora | A: U-Net | B antes | **B ahora** |
+|---|---|---|---|---|---|
+| Con medida, 83 fotogramas | 22 (27 %) | 22 (27 %) | 32 (39 %) | 33 (40 %) | **38 (46 %)** |
+| Con medida, video | 150 (15 %) | 148 (15 %) | 266 (27 %) | 261 (26 %) | **260 (26 %)** |
+| p5–p95, video | 49.4–53.7 | 49.6–53.9 | 48.7–60.8 | 49.1–63.6 | **48.8–53.1** |
+| Fuera de 45–57 mm, video | 1.3 % | 1.4 % | 20.7 % | 13.0 % | **0.8 %** |
+| \|B − estrías\| mediana (p90), video | — | — | 1.55 (8.9) | 0.56 (2.5) | **0.45 (1.6)** |
+| Salto entre fotogramas seguidos, mediana (p90) | 0.41 (1.2) | 0.40 (1.3) | 0.61 (5.4) | 0.76 (4.1) | **0.48 (1.4)** |
+| Tiempo por fotograma, 1 hilo | 72 ms | 36 ms | 65 ms | 65 ms | **38 ms** |
+| Memoria pico de Python/NumPy | 29 MB | 13 MB | — | 29 MB | **13 MB** |
+
+Con esto, PerfilNet mide en 1.7 veces más fotogramas que el método de las estrías en el video, y 1.7 veces más también en los 83 fotogramas, con la misma dispersión y la misma estabilidad entre fotogramas. Además tarda la mitad que antes.
+
+**Advertencia.** Los umbrales (4 ranuras, 12° y 15°) se eligieron mirando el mismo conjunto de video con el que se evalúa. Los de 12° y 15° casi no cambian el resultado. El de 4 ranuras es una restricción física de la boquilla. Aun así, conviene confirmarlos con otro video y, sobre todo, con anchos medidos con metro.
+
 ## 4. El algoritmo de Kazemian et al. (2019)
 
 En el artículo, una cámara Logitech de 720p va sujeta al extrusor, mirando de frente la cara superior de la capa a 40 cm, y una Raspberry Pi 3 procesa el video con OpenCV ([Kazemian et al., 2019](https://doi.org/10.1016/j.autcon.2019.01.022), §2). La tabla resume el algoritmo de su §3, dónde está en el código y qué valores publica el artículo.
