@@ -23,16 +23,18 @@ from argos_vision.ia_perfil import PerfilNet, medir_fotograma
 
 
 def _texto(v, txt, org, escala, color, grosor=2):
-    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, (0, 0, 0), grosor + 3)
-    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, color, grosor)
+    """Texto con contorno negro, legible sobre el cemento claro."""
+    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, (0, 0, 0), grosor + 3, cv2.LINE_AA)
+    cv2.putText(v, txt, org, cv2.FONT_HERSHEY_SIMPLEX, escala, color, grosor, cv2.LINE_AA)
 
 
-def dibujar(imagen, res, par, n=None, estimado=None, clasico=None):
+def dibujar(imagen, res, par, n=None, estimado=None, clasico=None, t=None, discrepancia_mm=2.0):
     """Fotograma anotado a la resolución de trabajo.
 
     Barra superior, línea 1: ancho estimado (mediana de las últimas medidas válidas), que es
     el valor que usaría el control. Línea 2: la medida de este fotograma con la IA y, si se
-    pasa ``clasico``, la del método de las estrías. Sobre el cordón: estaciones y ancho.
+    pasa ``clasico``, la del método de las estrías y la diferencia (en naranja si supera
+    ``discrepancia_mm``). Sobre el cordón: estaciones y ancho.
     """
     h0, w0 = imagen.shape[:2]
     v = cv2.resize(imagen, (round(w0 * res.escala), round(h0 * res.escala)), interpolation=cv2.INTER_AREA)
@@ -50,19 +52,27 @@ def dibujar(imagen, res, par, n=None, estimado=None, clasico=None):
         org = (int(min(max(fin[0] + 10, 5), W - 130)), int(min(max(fin[1] + 10, 100), v.shape[0] - 10)))
         _texto(v, f"{res.ancho_mm:.1f} mm", org, 0.8, (0, 255, 0))
     cv2.rectangle(v, (0, 0), (W, 72), (0, 0, 0), -1)
-    pre = f"Fotograma {n}   " if n is not None else ""
+    pre = "" if n is None else f"f{n}" + ("" if t is None else f" ({t:.1f} s)") + "   "
     if estimado is not None:
         l1, c1 = f"{pre}Ancho estimado: {estimado:.1f} mm", (255, 255, 255)
     else:
         l1, c1 = f"{pre}Ancho estimado: sin datos", (160, 160, 160)
-    cv2.putText(v, l1, (8, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.85, c1, 2)
+    cv2.putText(v, l1, (8, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.85, c1, 2, cv2.LINE_AA)
     l2 = (f"IA: {res.ancho_mm:.1f} mm (+-{res.desviacion_mm:.1f}, {len(res.estaciones)} est.)"
           if res.valido else f"IA: rechazado ({res.motivo})")
-    cv2.putText(v, l2, (8, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255) if res.valido else (0, 0, 255), 2)
+    cv2.putText(v, l2, (8, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255) if res.valido else (0, 0, 255), 2,
+                cv2.LINE_AA)
     if clasico is not None:
-        l3 = (f"Estrias: {clasico.ancho_mm:.1f} mm" if clasico.valido else "Estrias: rechazado")
-        cv2.putText(v, l3, (W // 2 + 40, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.65,
-                    (255, 200, 0) if clasico.valido else (0, 0, 255), 2)
+        if clasico.valido:
+            l3, col = f"Estrias: {clasico.ancho_mm:.1f} mm", (255, 255, 255)
+            if res.valido:
+                d = res.ancho_mm - clasico.ancho_mm
+                l3 += f"  (dif. {d:+.1f})"
+                if abs(d) > discrepancia_mm:
+                    col = (0, 165, 255)
+        else:
+            l3, col = "Estrias: rechazado", (160, 160, 160)
+        cv2.putText(v, l3, (W // 2 + 20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.65, col, 2, cv2.LINE_AA)
     return v
 
 
@@ -121,7 +131,7 @@ def main():
               + (f"   clásico " + (f"{c.ancho_mm:6.1f} mm" if c.valido else "rechazado") if a.comparar else ""),
               flush=True)
         if a.video_salida:
-            v = dibujar(im, r, par, n, est, c)
+            v = dibujar(im, r, par, n, est, c, t)
             if escritor is None:
                 escritor = cv2.VideoWriter(a.video_salida, cv2.VideoWriter_fourcc(*"mp4v"), 10, (v.shape[1], v.shape[0]))
             escritor.write(v)
