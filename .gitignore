@@ -5,8 +5,24 @@ __pycache__/
 venv/
 *.egg-info/
 .DS_Store
-# Datos de la máquina: videos e imágenes grandes no van al repositorio
-datos/
+Thumbs.db
+desktop.ini
+
+# Carpetas de datos: se suben solo sus LEEME.md (los videos y resultados pesan mucho)
+archivosEntrada/**
+!archivosEntrada/**/
+!archivosEntrada/**/LEEME.md
+archivosFotogramas/**
+!archivosFotogramas/LEEME.md
+archivosIntermedios/**
+!archivosIntermedios/LEEME.md
+archivosSalida/**
+!archivosSalida/LEEME.md
+# en archivosModelo se sube solo el modelo en uso
+archivosModelo/*
+!archivosModelo/LEEME.md
+!archivosModelo/perfilnet.npz
+
 *.mp4
 *.avi
 *.mov

@@ -1,21 +1,24 @@
-"""Visión por computador para medir el ancho del cordón de concreto (proyecto Argos Printer).
+"""Medición del ancho del cordón de concreto con la cámara oblicua del cabezal de la BOD2.
 
-Módulos:
+Dos métodos, que comparten las etapas de búsqueda:
 
-* :mod:`argos_vision.modelo_camara`  -- modelo de cámara de la entrega 1 y rotaciones.
-* :mod:`argos_vision.optimizacion`   -- Levenberg-Marquardt con restricciones.
-* :mod:`argos_vision.calibracion`    -- calibración de Zhang, problema (P1).
-* :mod:`argos_vision.rectificacion`  -- plano del cordón y vista métrica.
-* :mod:`argos_vision.kazemian`       -- medición del ancho de Kazemian et al. (2019) y monitor de la secuencia.
-* :mod:`argos_vision.barjuei`        -- medición del ancho de Barjuei et al. (2022) y ajuste de dos rectas paralelas.
-* :mod:`argos_vision.sintetico`      -- imágenes sintéticas con verdad conocida, para probar.
+* :mod:`argos_vision.rasgado`   -- método de rasgado: lee las ranuras que deja la boquilla
+  sobre el cordón y las usa como regla (sin calibrar la cámara).
+* :mod:`argos_vision.perfilnet` -- PerfilNet: las mismas estaciones, pero una red 1D de
+  5363 parámetros lee cada perfil (el método principal).
+
+Y lo que los rodea:
+
+* :mod:`argos_vision.carpetas` -- dónde va cada archivo (archivosEntrada, archivosSalida...).
+* :mod:`argos_vision.fuentes`  -- fotogramas de un video, una carpeta o la cámara.
+* :mod:`argos_vision.corrida`  -- una corrida completa con todas sus salidas.
+* :mod:`argos_vision.visual`   -- fotograma anotado e imágenes de cada etapa.
+* :mod:`argos_vision.graficas` -- gráficas de una corrida.
 """
 
-from .modelo_camara import Camara
-from .calibracion import calibrar, calibrar_imagenes, estimar_pose, puntos_tablero, detectar_esquinas, cargar_camara, Cotas
-from .rectificacion import PlanoCordon, Rectificador
-from .kazemian import (ParametrosKazemian, MedidaFotograma, medir_fotograma, PreparadorRazonFija,
-                       PreparadorCalibrado, MonitorExtrusion, Reporte, dibujar_reporte, calibrar_razon_fija)
-from .barjuei import ParametrosBarjuei, MedidaBarjuei, medir_fotograma_barjuei, ajustar_rectas_paralelas
+from .rasgado import ParametrosRasgado, Resultado, Estacion, MOTIVOS
+from .perfilnet import PerfilNet
+from .corrida import correr, Estimador
 
-__version__ = "0.2.0"
+__all__ = ["ParametrosRasgado", "Resultado", "Estacion", "MOTIVOS", "PerfilNet", "correr", "Estimador"]
+__version__ = "1.0.0"

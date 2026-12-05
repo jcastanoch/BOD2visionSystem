@@ -1,4 +1,4 @@
-"""Permite ejecutar los scripts sin instalar el paquete: añade la carpeta ``codigo`` a la ruta."""
+"""Permite ejecutar los scripts sin instalar el paquete: añade la raíz del repositorio a la ruta."""
 import os
 import sys
 
